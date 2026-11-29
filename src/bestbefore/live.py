@@ -46,9 +46,15 @@ IMGSZ = 1280
 STRIDE = 32
 PREDICT_CONF = 0.001            # every box kept, as M2b's scoring kept them
 FILES = {"fp32": "det-fp32.onnx", "fp16": "det-fp16.onnx", "fp16-head32": "det-fp16-head32.onnx",
-         "int8": "det-int8.onnx", "int8-pct": "det-int8-pct.onnx"}
+         "int8": "det-int8.onnx", "int8-pct": "det-int8-pct.onnx",
+         "fp16-split32": "det-fp16-split32.onnx", "fp32-u8": "det-fp32-u8.onnx"}
 FLOAT_FILES = ("fp32", "fp16", "fp16-head32")          # made on the laptop
 INT8_FILES = ("int8", "int8-pct")                      # made in the CPU job
+# S4, made on the laptop: float16 with every Split kept float32 (JSEP's
+# WebGPU Split takes float32 only, S2), and O3's files taking the canvas's
+# RGBA bytes (a "-u8" variant is its source variant with a uint8 input).
+S4_FILES = ("fp16-split32", "fp32-u8")
+U8 = "-u8"
 MANIFEST = "manifest.json"
 
 # Calibration (S1): training photos only, never a validation photo, never
@@ -75,6 +81,9 @@ SETS = ("v1-val", "real-val", "real-val-rot", "real-val-small", "real-val-rot180
 R0_AP = 0.002                   # ONNX float32 square against PyTorch: AP within this
 R1_AP, R1_FEWER = 0.01, 1       # tight against square: AP no more than this under, at most 1 date fewer
 R2_AP, R2_FEWER = 0.01, 1       # a lower precision against float32, the same way
+R2_FASTER = 0.10                # R2's speed half: at least 10% faster than float32 on the phone
+R3_WITHIN = 0.10                # R3: the faster backend; within 10% of each other, WebGPU
+R4_CUT, R4_IOU = 0.10, 0.95     # R4: at least 10% off, every box at the threshold matched at IoU >= 0.95
 G_STILL, G_MOVING = 95, 5       # G: T between these percentiles of the still and moving values
 # The Motion record rule G reads (S3), under results/runs/m2c/; None until it
 # is made. The gate runs on every GATE_EVERY-th frame: 1 if it costs under
@@ -247,6 +256,73 @@ def to_float16(model, keep_float32: Sequence[str] = ()):
     out = wrapped.model
     copy_metadata(model, out)
     return out
+
+
+def split_nodes(model) -> list[str]:
+    """Every Split node, in graph order (YOLO11n has 10: one in each C3k2
+    block and one in the attention block). ONNX Runtime Web's JSEP registers
+    its WebGPU Split for float32 only, so in a float16 file all ten ran on
+    the CPU, with a copy to the CPU and back around each (S2's placement
+    log). fp16-split32 keeps them float32."""
+    return [n.name for n in model.graph.node if n.op_type == "Split"]
+
+
+def uint8_input(model):
+    """`model` fed the canvas's RGBA bytes (O3): input `images` uint8
+    [batch, height, width, 4], as getImageData gives them, then in the graph
+    Slice (alpha dropped, while still bytes), Cast to float32, Div by 255 and
+    Transpose to channels first: exactly the app's toTensor, so the outputs
+    are the plain model's. Division, not a multiply by 1/255: float32's
+    correctly rounded division equals toTensor's float64 quotient for all
+    256 bytes; a multiply differs on 126 of them. The rest of the graph is
+    untouched; the old input's readers (the first Conv, the Shapes the
+    anchors are built from) read the transposed floats instead."""
+    import onnx
+    from onnx import TensorProto, helper, numpy_helper
+
+    out = copy.deepcopy(model)
+    graph = out.graph
+    if len(graph.input) != 1 or graph.input[0].type.tensor_type.elem_type != TensorProto.FLOAT:
+        raise ValueError("uint8_input takes a model with one float32 input")
+    name = graph.input[0].name
+    batch, _, height, width = [d.dim_param or d.dim_value for d in graph.input[0].type.tensor_type.shape.dim]
+    floats = f"{name}_nchw"
+    for n in graph.node:
+        n.input[:] = [floats if t == name else t for t in n.input]
+    constants = [numpy_helper.from_array(np.array([0], np.int64), "/u8/starts"),
+                 numpy_helper.from_array(np.array([3], np.int64), "/u8/ends"),
+                 numpy_helper.from_array(np.array([3], np.int64), "/u8/axes"),
+                 numpy_helper.from_array(np.array(255, np.float32), "/u8/255")]
+    added = [helper.make_node("Slice", [name, "/u8/starts", "/u8/ends", "/u8/axes"], ["/u8/rgb"], name="/u8/Slice"),
+             helper.make_node("Cast", ["/u8/rgb"], ["/u8/rgb_float"], to=TensorProto.FLOAT, name="/u8/Cast"),
+             helper.make_node("Div", ["/u8/rgb_float", "/u8/255"], ["/u8/scaled"], name="/u8/Div"),
+             helper.make_node("Transpose", ["/u8/scaled"], [floats], perm=[0, 3, 1, 2], name="/u8/Transpose")]
+    nodes = list(graph.node)
+    del graph.node[:]
+    graph.node.extend(added + nodes)
+    graph.initializer.extend(constants)
+    del graph.input[:]
+    graph.input.append(helper.make_tensor_value_info(name, TensorProto.UINT8, [batch, height, width, 4]))
+    onnx.checker.check_model(out)
+    return out
+
+
+def uint8_problems(path: Path, source: Path) -> list[str]:
+    """What breaks a uint8 file's promise against its source file: one
+    input, uint8 [batch, height, width, 4] under the source's name and axis
+    names; the source's outputs and metadata."""
+    import onnx
+
+    entry, reference = file_entry(path), file_entry(source)
+    (given,) = reference["inputs"]
+    want = [{"name": given["name"], "type": "UINT8", "shape": [given["shape"][0], *given["shape"][2:], 4]}]
+    problems = [] if entry["inputs"] == want else [f"{path.name}: inputs {entry['inputs']}, not {want}"]
+    if entry["outputs"] != reference["outputs"]:
+        problems.append(f"{path.name}: outputs {entry['outputs']} differ from {source.name}'s")
+    meta = {p.key: p.value for p in onnx.load(str(path)).metadata_props}
+    if meta != {p.key: p.value for p in onnx.load(str(source)).metadata_props}:
+        problems.append(f"{path.name}: metadata differs from {source.name}'s")
+    return problems
 
 
 def float16_problems(model, keep_float32: Sequence[str], original) -> list[str]:
@@ -547,6 +623,84 @@ def r2_accuracy(fp32: Mapping, lower: Mapping) -> dict:
     R2_AP under float32's, at most R2_FEWER date fewer (its speed half is
     the phone's, S4)."""
     return _no_worse(fp32, lower, R2_AP, R2_FEWER)
+
+
+# --- The rules S4 reads on the phone's speed benches (R2's speed half, R3, R4) ----------
+
+def detection_ms(record: Mapping) -> float:
+    """A speed record's median ms a detection: the median over its photos of
+    each one's time in the worker, from the frame to the boxes."""
+    return float(record["median_ms"]["total"])
+
+
+def _faster(base: Mapping, other: Mapping) -> float:
+    """How much less time `other` takes than `base`, as a share of base's."""
+    return (detection_ms(base) - detection_ms(other)) / detection_ms(base)
+
+
+def boxes_equal(before: Sequence[Mapping], after: Sequence[Mapping], threshold: float,
+                min_iou: float = R4_IOU) -> dict:
+    """Two speed records' boxes, photo by photo: each box at the threshold
+    in either matched one to one to a box of its class in the other at IoU
+    >= min_iou, the closest pairs first. Equal when none is left over."""
+    from .detection_eval import iou
+
+    after_by_index = {p["index"]: p for p in after}
+    pairs, only_before, only_after, worst, moves = 0, 0, 0, 1.0, []
+    for photo in before:
+        a = [b for b in photo["boxes"] if b[5] >= threshold]
+        b = [x for x in after_by_index[photo["index"]]["boxes"] if x[5] >= threshold]
+        candidates = sorted(((iou(x[1:5], y[1:5]), i, j) for i, x in enumerate(a) for j, y in enumerate(b)
+                             if x[0] == y[0]), reverse=True)
+        used_a, used_b = set(), set()
+        for v, i, j in candidates:
+            if v < min_iou:
+                break
+            if i in used_a or j in used_b:
+                continue
+            used_a.add(i)
+            used_b.add(j)
+            pairs += 1
+            worst = min(worst, v)
+            moves.append(b[j][5] - a[i][5])
+        only_before += len(a) - len(used_a)
+        only_after += len(b) - len(used_b)
+    return {"iou": min_iou, "pairs": pairs, "only_before": only_before, "only_after": only_after,
+            "iou_min": worst if pairs else None,
+            "conf_move_max_abs": max(abs(m) for m in moves) if moves else None,
+            "equal": only_before == 0 and only_after == 0}
+
+
+def r4(before: Mapping, after: Mapping) -> dict:
+    """R4 on one optimisation step: kept if it cuts the median ms a detection
+    by at least R4_CUT and its boxes equal the step before's on the same
+    speed-bench inputs (every box at the threshold matched at IoU >= R4_IOU)."""
+    if sorted(p["index"] for p in before["photos"]) != sorted(p["index"] for p in after["photos"]):
+        raise ValueError("R4 compares benches of the same photos")
+    if before.get("frames", "photo") != after.get("frames", "photo") or before["set"] != after["set"]:
+        raise ValueError("R4 compares benches fed the same frames of the same set")
+    cut = _faster(before, after)
+    boxes = boxes_equal(before["photos"], after["photos"], before["threshold"])
+    return {"ms": [detection_ms(before), detection_ms(after)], "cut": round(cut, 6), "boxes": boxes,
+            "passed": round(cut, 9) >= R4_CUT and boxes["equal"]}
+
+
+def r2_speed(fp32: Mapping, lower: Mapping) -> dict:
+    """R2's speed half: the lower precision at least R2_FASTER faster than
+    float32 (the median ms a detection on the phone)."""
+    faster = _faster(fp32, lower)
+    return {"ms": [detection_ms(fp32), detection_ms(lower)], "faster": round(faster, 6),
+            "passed": round(faster, 9) >= R2_FASTER}
+
+
+def r3(webgpu: Mapping, wasm: Mapping) -> dict:
+    """R3: the backend with the lower median ms a detection, each at its R2
+    precision; within R3_WITHIN of each other (the slower at most that much
+    over the faster), WebGPU, which leaves the CPU to the page."""
+    g, w = detection_ms(webgpu), detection_ms(wasm)
+    within = round(max(g, w) / min(g, w) - 1, 9) <= R3_WITHIN
+    return {"ms": {"webgpu": g, "wasm": w}, "within": within,
+            "backend": "webgpu" if within or g <= w else "wasm"}
 
 
 def rule_g(still: Sequence[float], moving: Sequence[float]) -> dict:

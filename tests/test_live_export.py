@@ -47,6 +47,8 @@ def tiny(tmp_path_factory):
     nodes = live.decode_nodes(model)
     onnx.save(live.to_float16(model), str(folder / live.FILES["fp16"]))
     onnx.save(live.to_float16(model, nodes), str(folder / live.FILES["fp16-head32"]))
+    onnx.save(live.to_float16(model, live.split_nodes(model)), str(folder / live.FILES["fp16-split32"]))
+    onnx.save(live.uint8_input(model), str(folder / live.FILES["fp32-u8"]))
     photos = []
     for i, size in enumerate([(160, 60), (60, 160)]):       # wide and tall: tight differs from square
         rng = np.random.default_rng(i)
@@ -86,7 +88,7 @@ def test_the_manifest_hashes_match_the_files(tiny, tmp_path):
     assert manifest["files"]["fp32"]["opset"]["ai.onnx"] >= 17
 
 
-@pytest.mark.parametrize("variant", ["fp16", "fp16-head32", "int8", "int8-pct"])
+@pytest.mark.parametrize("variant", ["fp16", "fp16-head32", "fp16-split32", "int8", "int8-pct"])
 def test_derived_files_keep_float32_inputs_outputs_dynamic_axes_and_metadata(tiny, variant):
     import onnxruntime
 
@@ -159,6 +161,73 @@ def test_fp16_head32_keeps_the_decoding_float32(tiny):
     assert live.float16_problems(plain, (), tiny.model) == []
     names = [n.name for n in head32.graph.node]
     assert len(names) == len(set(names))                               # the converter alone repeats Cast names
+
+
+def test_fp16_split32_keeps_every_split_float32_and_the_rest_float16(tiny):
+    """S4: JSEP's WebGPU Split takes float32 only, so a float16 file's
+    Splits ran on the CPU with copies each way (S2). fp16-split32 keeps them
+    float32, every other node as in fp16."""
+    import onnx
+
+    splits = live.split_nodes(tiny.model)
+    assert splits and all(n.op_type == "Split" for n in tiny.model.graph.node if n.name in splits)
+    assert len(splits) == sum(n.op_type == "Split" for n in tiny.model.graph.node)
+    split32, plain = _load(tiny.folder / live.FILES["fp16-split32"]), _load(tiny.folder / live.FILES["fp16"])
+    assert live.float16_problems(split32, splits, tiny.model) == []
+    assert any("reads or writes float16" in p for p in live.float16_problems(plain, splits, tiny.model))
+    def halves(m):
+        return sorted(i.name for i in m.graph.initializer if i.data_type == onnx.TensorProto.FLOAT16)
+
+    assert halves(split32) and halves(split32) == halves(plain)       # the weights float16 as in fp16
+    casts = sum(n.op_type == "Cast" for n in split32.graph.node) - sum(n.op_type == "Cast" for n in plain.graph.node)
+    assert casts >= len(splits)                     # into float32 before each Split, back to float16 after
+
+
+def _rgba(rng, height, width):
+    return rng.integers(0, 256, (1, height, width, 4), np.uint8)
+
+
+def _as_app_input(rgba):
+    """The app's toTensor (letterbox.ts): RGB, channels first, each byte / 255 in float32."""
+    return np.ascontiguousarray(rgba[..., :3].transpose(0, 3, 1, 2)).astype(np.float32) / np.float32(255)
+
+
+def test_the_uint8_input_takes_the_canvas_rgba_bytes_with_the_same_dynamic_axes(tiny):
+    path = tiny.folder / live.FILES["fp32-u8"]
+    assert live.uint8_problems(path, tiny.fp32) == []
+    entry = live.file_entry(path)
+    assert entry["inputs"] == [{"name": "images", "type": "UINT8", "shape": ["batch", "height", "width", 4]}]
+    assert entry["outputs"] == live.file_entry(tiny.fp32)["outputs"]
+    assert {p.key: p.value for p in _load(path).metadata_props} == {p.key: p.value for p in tiny.model.metadata_props}
+    assert live.uint8_problems(tiny.fp32, tiny.fp32)                    # a float input isn't a uint8 file
+
+
+@pytest.mark.parametrize("height,width", [(TINY, TINY), (TINY, 32), (32, TINY)])
+def test_the_uint8_input_gives_the_plain_models_outputs(tiny, height, width):
+    """O3: the model fed the canvas's RGBA bytes gives exactly what the plain
+    model gives fed the app's floats (division by 255 in float32 is exact
+    for every byte, so nothing may differ), and alpha is ignored."""
+    import onnxruntime
+
+    plain = onnxruntime.InferenceSession(str(tiny.fp32), providers=["CPUExecutionProvider"])
+    u8 = onnxruntime.InferenceSession(str(tiny.folder / live.FILES["fp32-u8"]), providers=["CPUExecutionProvider"])
+    rng = np.random.default_rng(height * 1000 + width)
+    for _ in range(3):
+        rgba = _rgba(rng, height, width)
+        expected = plain.run(None, {"images": _as_app_input(rgba)})[0]
+        got = u8.run(None, {"images": rgba})[0]
+        assert got.dtype == np.float32 and np.array_equal(got, expected)
+        rgba[..., 3] = rng.integers(0, 256, rgba.shape[:3], np.uint8)
+        assert np.array_equal(u8.run(None, {"images": rgba})[0], expected)
+
+
+def test_dividing_bytes_by_255_in_float32_is_what_the_app_does_in_float64():
+    """Why O3 can be exact: toTensor divides in float64 and stores float32;
+    the graph divides in float32. Correct rounding makes them equal for all
+    256 bytes. Multiplying by 1/255 (a DequantizeLinear) wouldn't be."""
+    x = np.arange(256)
+    assert np.array_equal((x / 255).astype(np.float32), x.astype(np.float32) / np.float32(255))
+    assert not np.array_equal(x.astype(np.float32) * np.float32(1 / 255), x.astype(np.float32) / np.float32(255))
 
 
 def test_the_letterbox_is_ultralytics_tight_or_square():
