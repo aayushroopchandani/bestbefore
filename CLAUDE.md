@@ -251,6 +251,10 @@ this repo.
   every partition is tier 1 (checked 2026-11-02). A job just submitted
   can show it for a few seconds before it starts. The waiting job first in
   line shows `Resources`, one behind it `Priority` (seen 2026-11-12).
+  `short` fills too: on 2026-11-30 `cn1` to `cn3` had 3 to 8 idle CPUs
+  each and `cn4` was `inval`, so a 24-CPU job's start was estimated a week
+  away while an 8-CPU one started at once (`sinfo -N -p short -o "%N %T
+  %C"` shows the idle CPUs; M3 S7).
 - **Inside a job** (Slurm 23.11.4, checked 2026-10-22):
   `SLURM_JOB_END_TIME` holds the job's end (Unix time), so a job can tell
   how long it has left. At the time limit or a `scancel`, every process
@@ -364,7 +368,11 @@ this repo.
   read back by 24 processes in 5 s. **Open it in a loader's workers only:**
   one the main process has open when a DataLoader forks is refused to
   every worker ("already open in this process", M3 S7, job 74162); close
-  it first. Each record fills whole 4 KiB pages,
+  it first. **Read a big LMDB with many processes:** one process reading
+  only each record's head still read the whole 3.16 GB VLM set, at about
+  2 MB/s on the login node (24 minutes; Lustre fetches far more than a
+  page a fault, LMDB's readahead off or not); 8 processes on `cn3` took
+  23.8 s (M3 S7, job 74532). Each record fills whole 4 KiB pages,
   so 5.2 KB crops take 7 KB (16 KiB pages on the laptop: 60% more). A
   training loader of 16 workers reading LMDB at random (M3 S5, batch
   256, decoding and augmenting) gave 14,094 crops a second on `cn4`,
@@ -465,7 +473,8 @@ this repo.
   constraints.txt ...` (`--dry-run --report r.json` first shows what would
   come); M3 S1 added 28 packages that way and changed none. The whole test
   suite (737 tests) takes 3 to 5 minutes on the login node, niced (955 in
-  3 minutes, M3 S4; 1,173 in 6 min 21 s, M3 S6). An `ssh` link can drop
+  3 minutes, M3 S4; 1,173 in 6 min 21 s, M3 S6; 1,239 in 9 min 5 s, M3
+  S7). An `ssh` link can drop
   mid-run and take the run with it (`Broken pipe`, M3 S4): start anything
   longer than a minute under `nohup`, its output to an owner-only file.
   **`ssh bbhpc '... nohup CMD > file 2>&1 < /dev/null &'` still waits for
@@ -497,9 +506,12 @@ this repo.
   with `<__media__>` gets HTTP 400. On 24 CPUs of `cn1`: the HF model in
   float32 reads a real-val photo in 3 to 9 s, llama.cpp's Q8_0 in about 5
   to 11 s; a LoRA step in float32 trains at 64 tokens a second (22
-  threads). The laptop runs llama.cpp's own `b12017` release
-  (`~/opt/llama.cpp-b12017/`): on Metal, 9.8 s a photo warm, 2.4 GiB
-  resident. **`shutil.copy` carries a file's mode past the umask** (664
+  threads). llama-server there holds 10 to 13 GiB resident at up to 1,850
+  visual tokens: ask 32 GB. The laptop runs llama.cpp's own `b12017`
+  release (`~/opt/llama.cpp-b12017/`): on Metal, 9.8 s a photo warm at
+  1,458 prompt tokens, 26 to 31 s at the cap's 1,932 with the swap 9.8 of
+  12 GB full (2026-11-30), its footprint (`footprint -p`, Metal included,
+  the mapped model files not) at most 1.8 GiB. **`shutil.copy` carries a file's mode past the umask** (664
   into an owner-only folder, M3 S7): use `copyfile` there.
 - **GPU driver:** 560.35.05 on both GPU nodes (`nvidia-smi` in M1's job on
   `cn6`, 2026-10-15, and M2's on `cn5`, 2026-10-24; the 570.86 first
