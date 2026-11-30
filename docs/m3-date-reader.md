@@ -26,7 +26,10 @@ by the owner). S7 done 2026-11-30 (the VLM set, 23,685 examples, job
 `74164`; our GGUF byte-identical to the official one and, in bf16, reading
 50 of 50 real-val photos as the HF model, job `74163`; the untrained rows,
 job `74165`: expiry right / wrong / none 124 / 9 / 24 on real-val, 10 / 9 /
-11 on store-val, the mfg named as the expiry). Next: S8. M2b is done
+11 on store-val, the mfg named as the expiry). **Changed 2026-11-30**,
+agreed with the owner after S7: the VLM gains a crop arm beside its photo
+arm, and the photo arm's answers a grammar (decisions 23 to 26, slice
+S7b). Next: S7b, then S8. M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
 one of M2b's outputs says so. The learnings
@@ -42,7 +45,7 @@ grew out of. Three readers, each with its own job:
 |---|---|---|
 | **CRNN + CTC**, written here, walked through with the owner | learn how text reading works; the reader built from nothing | a fair "from scratch" arm, and the code the others reuse |
 | **PP-OCRv6 small**, fine-tuned | the reader for the phone | the same family as the baselines' own reader, four generations on, pretrained on real text |
-| **Qwen3-VL-2B**, untrained and LoRA fine-tuned | the heavy comparison for the portfolio | reads the whole photo, needs no detector, and can work out a shelf-life expiry |
+| **Qwen3-VL-2B** in two arms, each untrained and LoRA fine-tuned: on whole photos, and on the CTC readers' crops (decision 23) | the heavy comparison for the portfolio, and the question of reading against understanding | on photos it needs no detector and can work out a shelf-life expiry; on crops it reads what the CTC readers read, so the two arms tell its reading from its understanding of the pack |
 
 **Done when.** `results/m3_reader.md` reports, from the run records
 alone:
@@ -53,12 +56,18 @@ alone:
 - **the readers on the crop suites**: the CRNN's three data arms (3 seeds
   each), PP-OCRv6 off the shelf and fine-tuned, by stratum and tag, with
   size and milliseconds a crop;
-- **the VLM**, untrained and fine-tuned, on the validation photos;
+- **the VLM in two arms** (decision 23): on whole photos, untrained and
+  fine-tuned, its answers free and held to a grammar (decision 25), on the
+  validation photos; on crops, untrained and fine-tuned, on every crop
+  suite beside the CTC readers, with size and seconds a read;
+- **reading against understanding** (decision 23): on the same photos, the
+  pipeline with the VLM reading its crops against the VLM on whole photos,
+  photo by photo, by tag;
 - **the M3 reader end to end on store set v2, scored once**: right, wrong
   and none by tag, with derived expiries and `other-face` photos apart,
   by pack design seen or unseen, next to baselines A, B and C (C: the
-  detector plus the untrained PP-OCRv6), with a table of where each photo
-  was lost; and once on ExpDate test.
+  detector plus the untrained PP-OCRv6) and both VLM arms, with a table of
+  where each photo was lost; and once on ExpDate test.
 
 ---
 
@@ -260,8 +269,12 @@ photo, upright, at most 1,600 px on its long side
   → the expiry, or none
 ```
 
-The VLM takes the same photo and answers `{expiry, mfg}` itself: no
-detector, no parser, no rules. That is what it is there to test.
+The VLM works in two arms (decision 23). Its **crop arm** takes the
+reader's place above: the same crops, the same two reads, the parser
+judging. Its **photo arm** takes the same photo and answers `{expiry, mfg}`
+itself, held to a grammar (decision 25): no detector, no parser, no rules.
+The same model with and without the pipeline: that is what it is there to
+test.
 
 ---
 
@@ -276,8 +289,24 @@ detector, no parser, no rules. That is what it is there to test.
 | CRNN `exp+gen` | high | clearly up | up | up | strip reads some | few | about B |
 | CRNN `all` | high | a little up (within the band, likely) | up | up | | few | about B |
 | PP-OCRv6 small, fine-tuned | the highest | the highest | up | up | | few | above B in right reads, if M2b's detector finds most expiries |
-| Qwen3-VL-2B, untrained | high on clean print | middling | middling | low | some right | **more** (calls an mfg the expiry) | below B |
-| Qwen3-VL-2B, fine-tuned | high | high | up | middling | the most right | few | about B or above, slow |
+| Qwen3-VL-2B on photos, untrained (free output) | high on clean print | middling | middling | low | some right | **more** (calls an mfg the expiry) | below B |
+| Qwen3-VL-2B on photos, fine-tuned | high | high | up | middling | the most right | few | about B or above, slow |
+| *Added 2026-11-30 (decisions 23, 25): after S7's untrained photo rows, before any crop-arm or fine-tuned run* | | | | | | | |
+| Qwen3-VL-2B on photos, untrained, grammar | right up from free output (S7's nones were mostly dates as printed), wrong up too | the same | middling | low | some right | more | below B |
+| Qwen3-VL-2B on crops, untrained | high | above PP-OCRv6 untrained on month words and rare formats, about it elsewhere | up with turning (it may read some as cut) | middling | the strip reads the phrase | few | about C |
+| Qwen3-VL-2B on crops, fine-tuned | high | about PP-OCRv6 fine-tuned | up | up | the strip reads most | few | about PP-OCRv6's pipeline, hundreds of times slower a read |
+
+For the photo arm, the crop columns mean its validation photos.
+**Reading against understanding** (decision 23; written 2026-11-30,
+before any crop-arm run): on the crop suites the fine-tuned crop arm reads
+about as well as fine-tuned PP-OCRv6, better on month words and rare
+formats, no better on dot-matrix, and with more wrong reads on worn print,
+where a language model fills a digit in. On the same photos, the pipeline
+with the crop arm beats the photo arm on small print and dot-matrix (a
+crop gives the date its whole input; a 1,600 px photo gives it a sliver),
+and the photo arm beats the pipeline on derived expiries and on telling
+the expiry from the mfg date (it sees the keywords and the layout).
+`other-face` photos should answer none either way once fine-tuned.
 
 If fine-tuning lifts store-val but not v2's unseen designs, the readers
 learned packs rather than print: a finding, written up as one. If no
@@ -307,6 +336,9 @@ whether the detector or the reader held it back.
 | The cluster couldn't be reached from off campus on 2026-11-11 (ssh timed out) | | S1 reads the queue before submitting |
 | The laptop (8 GB) heats up on long CPU runs | owner, 2026-11-11 | CPU work runs on the cluster's `short` partition; only v2's one-off scoring runs on the laptop |
 | QOS: 2 running, 5 submitted per user, CPU jobs included; M2b holds 2 GPU jobs and will submit S9's CPU job | `CLAUDE.md` | M3 holds 1 or 2 GPU jobs (S1's rule) |
+| S7: the untrained photo arm reads 124 / 9 / 24 on real-val, 10 / 9 / 11 on store-val; 23 of real-val's 24 nones and 10 of store-val's 11 are dates written as printed; 8 of store-val's 9 wrong reads are the mfg date | S7's record | the grammar (decision 25); fine-tuning aims at roles |
+| S7: a merged adapter converts; exactly the 196 LoRA tensors move and the projector stays byte-identical | S7's smoke | one projector file for every VLM file (decision 24) |
+| S7: the untrained photo arm takes 7 s a real-val photo and 12 a store-val one on 24 CPUs; the CTC readers take 2 to 8 ms a crop | S6, S7 | the crop arm's CPU scoring is sized from a smoke first (S7b) |
 
 ---
 
@@ -326,7 +358,8 @@ before; **(changes X)** a departure from an earlier decision.
    (weak at reading, OCRBench 52.6), **Florence-2** (older),
    **PaddleOCR-VL** (built for documents). SVTR isn't a separate arm:
    PP-OCRv6's recogniser is a PPLCNetV4 backbone, a light SVTR neck and a
-   CTC head; CRNN is that family's classic ancestor.
+   CTC head; CRNN is that family's classic ancestor. Since 2026-11-30 the
+   VLM works in two arms (decision 23).
 2. **(new) The detector proposes, the reader and parser filter.** The
    pipeline above; M3 chooses its own detector threshold end to end (R6).
 3. **(new) Every photo is read at most 1,600 px on its long side**, shrunk
@@ -366,7 +399,8 @@ before; **(changes X)** a departure from an earlier decision.
    generator adds. Runs: CRNN all three arms, 3 seeds each; PP-OCRv6 off
    the shelf, and `all` with 3 seeds; Qwen untrained, and fine-tuned once
    on its own set from the same three sources (whole photos and panels,
-   decision 18), one seed, as each run costs hours.
+   decision 18), one seed, as each run costs hours. Decision 23 adds the
+   VLM's crop arm: untrained, and fine-tuned once on `all`, one seed.
 8. **(new) gen-v2 only, not M2's gen50k.** The same generator with more
    kinds of print (worn, missing dot rows, laser windows, embossed) and
    the store's sizes. For a reader, gen50k adds nothing gen-v2 lacks.
@@ -417,19 +451,22 @@ before; **(changes X)** a departure from an earlier decision.
 15. **(new) One confidence per read, one operating point per reader.** For
     a CTC reader, a read's confidence is its **least sure character** (the
     lowest of its characters' probabilities), because one wrong digit is
-    the danger; the mean is recorded beside it. For the VLM, the lowest
-    token probability inside the expiry's value. R4 sets each reader's
-    threshold on validation.
+    the danger; the mean is recorded beside it. For the VLM's photo arm,
+    the lowest token probability inside the expiry's value; for its crop
+    arm (decision 23), its read's least sure token, as for a CTC read. R4
+    sets each reader's threshold on validation.
 16. **(new) Score what ships.** Every CTC reader is scored as an ONNX file
     through ONNX Runtime, with one shared pre- and post-processing (the
-    shared decoder), on both machines; the VLM as one GGUF file (Q8_0)
-    through llama.cpp. PyTorch and Paddle train; they never score a
-    reported number. Parity checks (S5, S6, S7) show the exported file
-    reads as its training framework does.
+    shared decoder), on both machines; the VLM as GGUF (Q8_0, one file an
+    arm and one projector: decision 24) through llama.cpp. PyTorch and
+    Paddle train; they never score a reported number. Parity checks (S5,
+    S6, S7) show the exported file reads as its training framework does.
 17. **(new) Checkpoints by the public suites, runs by the store.** A run
     keeps its checkpoint with the best exact-text accuracy on real-val and
     synth-val-v2's crops pooled (scored every 5% of its budget). store-val
-    is never seen by a run; it decides between runs (R2, R3).
+    is never seen by a run; it decides between runs (R2, R3). The VLM's crop
+    arm keeps its checkpoint the same way, scored every 20% (decision 23);
+    its photo arm keeps its last (S7).
 18. **(changes CLAUDE.md's `{expiry, mfg, format}`) The VLM answers
     `{expiry, mfg}`.** `format` is never scored and costs tokens. It sees
     whole photos (ExpDate's and the store's), and for generated photos a
@@ -439,7 +476,8 @@ before; **(changes X)** a departure from an earlier decision.
     tower frozen; our own training loop on `transformers` and `peft`, not
     the Qwen repo's script (pinned to torch 2.6) or TRL (no Qwen3-VL LoRA
     example), so the owner sees what supervised fine-tuning is: the loss
-    on the answer's tokens only.
+    on the answer's tokens only. Decision 23 adds a crop arm, and decision
+    25 holds this arm's scored answers to a grammar.
 19. **(new) Baselines on v2, once:** A and B (never run on v2), and **C**:
     M2b's detector, PP-OCRv6 small untrained (recogniser alone, S2's
     recipe), M3's parser and rules. C against the fine-tuned reader is
@@ -456,9 +494,60 @@ before; **(changes X)** a departure from an earlier decision.
 22. **(new) GPU work first.** S1 holds the GPU job(s) before any code; S9
     releases them once the first runs' data and code exist.
 
+Decisions 23 to 26 were agreed with the owner on 2026-11-30, after S7 and
+before any fine-tuned run:
+
+23. **(changes decision 18, which gave the VLM whole photos only, and
+    Later's "the VLM on detector crops") The VLM reads crops too: a second
+    arm.** Against the pipeline, the photo arm changes two things at once,
+    the model and the approach (no detector, no rules), so a win or a loss
+    can't be put on either. The **crop arm** holds the approach: Qwen3-VL-2B
+    *transcribes* the crops the CTC readers read (prompt: write the text
+    exactly as printed), with R1's padding, decision 14's two reads and the
+    frozen parser after it; it is trained on the CTC readers' own stream
+    (`data.Mix` over `all`, `data.augmented_view`), keeps its checkpoint as
+    decision 17 says, and takes R4 like any reader. Two questions then come
+    apart. On the crop suites: which model **reads** print best, and at
+    what cost. On the same photos: which **understands** the pack better,
+    the pipeline with the VLM reading its crops or the VLM on the whole
+    photo, the same model with and without the detector and rules. A
+    transcription, not a date: asking a crop for an ISO date would mix
+    reading with interpreting, and the parser would no longer be shared.
+    One fine-tune, one seed, `all` only: the CRNN's three arms already
+    answer the data question, and a VLM run costs hours. In the pipeline
+    every reader works at one detector threshold (R6's, chosen for R3's
+    reader), so between readers the reader is the only difference.
+24. **(new) Two adapters, one projector.** Each arm trains its own LoRA from
+    the same base and recipe, so each answers its own question; one adapter
+    trained on both tasks is in Later. Each adapter is merged and converted
+    on its own (decision 16: one Q8_0 file an arm). The projector is one F16
+    file for both arms and the untrained model: the vision tower is frozen,
+    and S7's smoke showed a merged adapter leaves it byte-identical.
+25. **(changes decision 18's answers) The photo arm's scored answers are
+    held to a grammar.** llama-server takes a GBNF grammar with each
+    request; ours allows only `{"expiry": V, "mfg": V}`, V `null` or a date
+    as `"YYYY-MM-DD"` or `"YYYY-MM"`: the training target's own form. S7's
+    untrained model wrote 23 of real-val's 24 unparsed answers and 10 of
+    store-val's 11 as dates in their printed form; the grammar removes that
+    failure, which isn't reading, and an app would ship it. It can also
+    turn a none into a wrong read (2 of S7's store-val answers wrote the mfg
+    date, as printed, for the expiry), so every photo-arm row is reported
+    both ways, free and constrained; the constrained one is the arm's
+    scored row and takes R4. The confidence (decision 15) is still the raw
+    softmax of the chosen tokens. Validation inside training stays free
+    (the HF model takes no grammar), and so does S11's HF-against-GGUF
+    parity. The crop arm writes free text: a transcription has no fixed
+    form.
+26. **(new) The VLM is never the phone's reader.** About 2.6 GB on disk and,
+    by S7's photo times, likely near a second a crop on a CPU (S7b measures
+    it), against PP-OCRv6 small's 20 MB and 2 to 4 ms: R3 chooses between
+    the CRNN and PP-OCRv6 only. The VLM's rows stand beside them as the upper bound and its cost
+    (size, seconds a read on the cluster's CPUs and the laptop).
+
 Left out, with reasons, in [Later](#later): a date grammar in the decoder,
 distilling the VLM into the small reader, pseudo-labels, an orientation
-classifier, a learned role model, bigger VLMs, Date-Synth and Components.
+classifier, a learned role model, bigger VLMs, one adapter for both VLM
+arms, the VLM on detector panels, Date-Synth and Components.
 
 ---
 
@@ -692,43 +781,109 @@ persistent workers. Seeds 0, 1, 2.
 
 ### Qwen3-VL-2B
 
+Two arms, one base model, one recipe (decisions 23 and 24): the **photo
+arm** answers `{expiry, mfg}` from a whole photo; the **crop arm**
+transcribes a crop as the CTC readers do. Each trains its own LoRA and is
+merged and converted on its own; one projector file serves both.
+
+**Shared by both arms**
+
+- **Recipe:** `Qwen3VLForConditionalGeneration` in bf16; LoRA r 16, α 32,
+  dropout 0.05 on the language model's attention and MLP projections; the
+  vision tower and its merger frozen; loss on the answer's tokens only;
+  AdamW lr 1e-4, cosine with 3% warmup, weight decay 0, gradients clipped at
+  1.0 (S7 set the last two, which the plan left open); gradient
+  checkpointing; our own loop (`scripts/train_vlm.py`, decision 18).
+- **Images at their model size** (S7, `vlm.model_size`: sides multiples of
+  32, at most 1,920,000 pixels, at least 65,536), so the HF processor and
+  llama.cpp read the same pixels; handed to llama.cpp as PNG.
+- **Scoring** (decision 16): the LoRA merged in float32 and saved in bf16,
+  converted to GGUF (`scripts/vlm_gguf.sh`: the language model at Q8_0);
+  the projector, F16, is S7's one file for every model; run by
+  `llama-server` on 127.0.0.1 through `/completion`, greedy, with `n_probs`
+  for decision 15's confidence; on the cluster's CPUs and the laptop
+  (Metal).
+- **The GGUF path is proved first, on the untrained model (S7):** our own
+  conversion against the official GGUF, and both against the HF model, on
+  50 real-val photos (the weights byte-identical; in bf16 the same text on
+  50 of 50); S7's smoke took a trained adapter the same way. If converting
+  a fine-tuned model fails, the owner chooses, before any v2 scoring,
+  between the HF model in bf16 on the laptop (validation scored the same
+  way there) and a written, one-off exception for v2 on the cluster.
+
+**The photo arm** (decision 18)
+
 - **Prompt (fixed, the same untrained and fine-tuned):** *Read the dates
   printed on this product. Answer with JSON only: {"expiry": date or null,
   "mfg": date or null}. Write a date as YYYY-MM-DD, or YYYY-MM when no day
   is printed. If the expiry is printed as a shelf life from the
   manufacture date, work it out. If no expiry is visible, write null.*
 - **Answers:** the first `{...}` in the output, parsed as JSON; a date
-  that isn't a real `Expiry` counts as none.
+  that isn't a real `Expiry` counts as none. **Read twice when scored**
+  (decision 25): free, and held to this grammar (`vlm.ANSWER_GRAMMAR`,
+  GBNF), the training target's own form, so a fine-tuned answer passes
+  through it unchanged:
+
+  ```
+  root  ::= "{\"expiry\": " value ", \"mfg\": " value "}"
+  value ::= "null" | "\"" date "\""
+  date  ::= "20" [0-9] [0-9] "-" month ("-" day)?
+  month ::= "0" [1-9] | "1" [0-2]
+  day   ::= "0" [1-9] | [12] [0-9] | "3" [01]
+  ```
+
+  The constrained answer is the arm's scored row and takes R4; the free
+  one is reported beside it. A day the month lacks (`2027-02-30`) still
+  parses to none.
 - **Image size:** at most 1,600 × 1,200 px (the processor's pixel cap set
   to 1,920,000, about 1,875 visual tokens); ExpDate's photos stay at their
   own size (about 730 tokens).
-- **Training set** (`make_vlm_set.py`, about 25,000 examples, one epoch):
+- **Training set** (`make_vlm_set.py`; S7: 23,685 examples, 24,325 in the
+  epoch):
 
-  | Source | Examples | Target |
+  | Source | Examples (S7) | Target |
   |---|---:|---|
-  | store, v1-train and v3-train, 4 turns, listed 3 times | 960 | the frozen labels (derived expiries included; `other-face` photos mostly null) |
-  | ExpDate real-train without real-val, upright and turned 90°/270° (M2's `real_rot`) | 1,874 | the keyword rule: the date beside a `due` mark, else the only date, else the latest; mfg beside `prod` |
+  | store, v1-train and v3-train, 4 turns, listed 3 times | 320 (960 listed) | the frozen labels (derived expiries included; `other-face` photos mostly null) |
+  | ExpDate real-train without real-val, upright and turned 90°/270° (M2's `real_rot`) | 1,792 | the keyword rule: the date beside a `due` mark, else the only date, else the latest; mfg beside `prod` |
   | ExpDate synth, sampled | 5,000 | the same rule |
   | gen-v2, one panel cut round one block, sampled | 15,000 | the block's expiry and mfg from the sidecar; a `relative` block's expiry worked out |
-  | negatives: ExpDate regions with no date, and regions with the mfg date only | 2,000 | `null`, or mfg only |
+  | negatives: ExpDate regions with no date, and regions with the mfg date only | 1,000 and 573 | `null`, or mfg only |
 
-- **Recipe:** `Qwen3VLForConditionalGeneration` in bf16; LoRA r 16, α 32,
-  dropout 0.05 on the language model's attention and MLP projections; the
-  vision tower and its merger frozen; loss on the answer tokens only;
-  AdamW lr 1e-4, cosine with 3% warmup; micro-batch 4 × accumulation 4;
-  gradient checkpointing. Validated every 20% on real-val and store-val
-  photos with the HF model on the GPU.
-- **Scoring:** the LoRA merged, converted to GGUF (`convert_hf_to_gguf.py`,
-  with `--mmproj`), the language model at Q8_0, the projector at F16;
-  run by `llama-server` on 127.0.0.1 through `/completion` with `n_probs`,
-  for the token probabilities behind decision 15. The same two files on
-  the cluster's CPUs and the laptop (Metal).
-- **The GGUF path is proved first, on the untrained model (S7):** our own
-  conversion against the official GGUF, and both against the HF model, on
-  50 real-val photos. If converting the fine-tuned model fails, the owner
-  chooses, before any v2 scoring, between the HF model in bf16 on the
-  laptop (validation scored the same way there) and a written, one-off
-  exception for v2 on the cluster.
+- **Training:** micro-batch 4 × accumulation 4, one epoch; validated every
+  20% on real-val and store-val photos by the HF model on the GPU (free
+  answers); the last adapter kept (S7).
+
+**The crop arm** (decision 23)
+
+- **Prompt (fixed, the same untrained and fine-tuned):** *Write the text in
+  this image exactly as printed. Answer with the text only.*
+- **Its input:** a crop as the CTC readers get it: the box with R1's
+  padding cut from a pile's record (`data.plain_view` in suites,
+  `data.augmented_view` in training), at its model size. A box at most
+  64 px across (decision 4) is enlarged to the processor's floor of 65,536
+  pixels: about 64 to 100 visual tokens a crop.
+- **Its target:** the crop's text as printed, case kept, then
+  `<|im_end|>`; the loss on those tokens only. Codes and class-less tokens
+  go in as for the CTC readers (decision 9).
+- **Its read:** the answer's text, greedy and free; decision 14's two
+  reads (a wide crop at 0° and 180°, a tall one at 90° and 270°), the
+  parser judging, then the more confident; the confidence its least sure
+  token (decision 15). Scored as a CTC read is (decision 10): exact text
+  and CER, case and spaces folded, and the parser's dates right / wrong /
+  none.
+- **Training data:** the CTC stream's own draw and cut (`data.Mix` over
+  `all` with `m3.PILE_WEIGHT`, the store by design, S5's visibility
+  cut-off; `data.augmented_view`), seeded per run and loader worker; only
+  the last step differs, a view becoming chat inputs instead of a 48 px
+  batch. **Budget 100,000 crops** (`m3.BUDGET["vlm-crop"]`): about 80
+  visual and 45 text tokens a crop, about 13 million tokens, near the photo
+  arm's 12 million an epoch and so near its GPU time; 500 store views,
+  about 3 of each store crop.
+- **Training:** micro-batches of 16 (a crop is short), no accumulation:
+  the photo arm's effective batch. Checkpoints by decision 17, scored every
+  20% (`m3.VLM_EVALS`) on real-val's and synth-val-v2's crops pooled, read
+  both ways by the HF model on the GPU in batches (greedy, left-padded);
+  the best kept, then merged and converted.
 
 ---
 
@@ -744,6 +899,16 @@ wide or tall; every read's confidence (for the curves); milliseconds a
 crop on the machine's CPU. Per-crop reads of store crops stay in
 `data/store/runs/` on the laptop or the job's run folder on the cluster,
 never in `results/`.
+
+The VLM's crop arm is scored the same way through llama.cpp instead of
+ONNX Runtime (`scripts/score_vlm.py crops`, decision 16): the same suites,
+crops and orientation step, the same tallies (`reader/crop_scores.py`),
+every read's confidence, seconds a read. Its suites are long on CPUs, about
+10,600 reads a model (5,300 crops read both ways), so its jobs are split by
+suite and sized from S7b's smoke. **Wrong reads by synth-val-v2's strata**
+(`worn`, `nozzle-rows`, `window`, `embossed` above all) are reported for
+every reader: where a language model would write a plausible digit for a
+broken one, which the parser can't catch.
 
 ### End to end (photos)
 
@@ -763,13 +928,34 @@ truth, and its trace:
 
 Per set: right / wrong / none by tag; `other-face` photos apart (a date
 claimed there is wrong); derived apart; on v2, by design seen in training
-(v1-train, v3-train), seen only in validation, or unseen.
+(v1-train, v3-train), seen only in validation, or unseen. Every reader in
+the pipeline works at one detector threshold (decision 23), the VLM's crop
+arm among them; the VLM's photo arm is scored on the same photos, free and
+constrained.
+
+### Reading against understanding (decision 23)
+
+Two tables, from the records alone:
+
+1. **Reading**, on the crop suites: CRNN `all` (its 3 seeds' mean),
+   PP-OCRv6 off the shelf and fine-tuned, the VLM's crop arm untrained and
+   fine-tuned. Exact text, CER, right / wrong / none at no threshold and at
+   R4's, by suite, stratum, store tag and wide or tall; size on disk and
+   seconds a read on the cluster's CPUs and the laptop. S2's hand-drawn
+   crops give the untrained readers' first comparison (S7b).
+2. **Understanding**, on the photos (real-val and store-val; v2 and ExpDate
+   test once, at S13): the pipeline with the VLM's crop arm against the
+   VLM's photo arm (constrained), photo by photo: both right, only the
+   pipeline, only the photo arm, neither; by tag, derived and `other-face`
+   apart, each disagreement with the pipeline's "lost where" beside it. The
+   same model reads in both, so what differs is the detector and the rules
+   against the model's own view of the pack.
 
 ### Operating points
 
 The detector threshold (R6), each reader's confidence threshold (R4), the
-strip (R5): chosen on validation only. The VLM gets R4 on its photo
-answers.
+strip (R5): chosen on validation only. R4 is set per reader configuration:
+each CTC run, the VLM's crop arm, and its photo arm's constrained answers.
 
 ---
 
@@ -784,8 +970,10 @@ PILE_WEIGHT = {"expdate-real": 10.0, "expdate-synth": 20.0, "gen": 69.5, "store"
 ARMS = {"exp": ("expdate-real", "expdate-synth"),
         "exp+gen": ("expdate-real", "expdate-synth", "gen"),
         "all": ("expdate-real", "expdate-synth", "gen", "store")}
-BUDGET = {"crnn": 10_000_000, "ppocrv6": 2_000_000}   # crops seen per run
+BUDGET = {"crnn": 10_000_000, "ppocrv6": 2_000_000, "vlm-crop": 100_000}   # crops seen per run
 EVALS = 20                     # checkpoints scored per run (every 5%), decision 17
+VLM_EVALS = 5                  # the VLM's crop arm: every 20% (decisions 17, 23)
+VLM_ARMS = ("photo", "crop")   # decision 23; one adapter each (decision 24)
 PADS = (0.0, 0.15, 0.4)        # S2: padding, as a share of the box's short side
 NOISE_STORE_MIN = 3            # store-val: one crop of 62 is 1.6 points
 WRONG_CAP = 0.02               # wrong among kept reads: B's rate on v1, 2 of 87
@@ -811,12 +999,14 @@ def decide_crnn(arms: dict[str, list[dict]], band: int) -> str:
     then `exp+gen`."""
 
 def decide_reader(crnn: list[dict], ppocr: list[dict], band: int, ms: dict) -> str:
-    """R3, the reader for the phone. Eligible: the guard. The highest mean
-    right reads on store-val; within the band, the fewer milliseconds a crop
-    on the laptop's CPU."""
+    """R3, the reader for the phone. Eligible: CRNN and PP-OCRv6 runs that
+    pass the guard, never the VLM (decision 26). The highest mean right
+    reads on store-val; within the band, the fewer milliseconds a crop on
+    the laptop's CPU."""
 
 def threshold(reads: dict[str, list[dict]], cap: float = WRONG_CAP) -> float:
-    """R4, per reader configuration. The lowest confidence at which, on
+    """R4, per reader configuration (each CTC run, the VLM's crop arm, its
+    photo arm's constrained answers). The lowest confidence at which, on
     real-val and on store-val each, wrong reads among those kept are at most
     max(1, cap x the set's dates)."""
 
@@ -841,15 +1031,18 @@ def detector_threshold(rows: dict[float, list[dict]], b_wrong: int, cap: float =
 left, failures, replacements, dry run), as M2b's:
 
 ```
-ready once S3/S4's crops and S5-S7's code are in (seed 0 of each first)
+ready once S3/S4's crops and S5-S7b's code are in (seed 0 of each first)
   m3-crnn-smoke                   1% of the budget, `all`                      ~5 min
   m3-crnn-all-s0, m3-ppocrv6-ft-s0, m3-vlm-smoke, m3-vlm-ft-s0
+  m3-vlm-crop-smoke, m3-vlm-crop-ft-s0     the crop arm, `all` (decision 23)   ~1-3 h
   m3-crnn-all-s1, -s2; m3-crnn-exp+gen-s0..s2; m3-crnn-exp-s0..s2              ~0.6 h each
   m3-ppocrv6-ft-s1, -s2                                                        ~0.5 h each
   m3-ppocrv6-off                  a record, no training: the pretrained ONNX file
 scoring (first, as in M2)
   crop suites                     every CTC run, ONNX Runtime on the job's CPUs  ~3 min
-  VLM validation                  HF model on the GPU                           ~10 min
+  VLM validation                  HF model on the GPU: photos every 20% (~10 min);
+                                  the crop arm's checkpoints inside its run
+  VLM through GGUF                CPU jobs after the GPU job (S11), not its time
 decisions -> results/runs/m3-decisions.json
   band -> R2 -> R3 (R4-R6 come from S12's CPU job)
 ```
@@ -869,14 +1062,20 @@ R4), with a guard that refuses a second run unless given a written reason:
 - **Store set v2, on the laptop** (`score_pipeline.py --set store-v2`):
   A and B (first time on v2), C, the M3 reader (R3's, its R4 and R6
   thresholds, R5's strip), every CRNN arm and PP-OCRv6 run in the same
-  pipeline, the VLM untrained and fine-tuned (GGUF, Metal); the reader
-  alone on v2's expiry boxes (crops of the true boxes). About 15
-  minutes. By tag, `other-face` and derived apart, by design seen or
-  unseen, with the table of where photos were lost.
+  pipeline, the VLM's crop arm (untrained and fine-tuned) in the same
+  pipeline, its photo arm (untrained and fine-tuned, free and
+  constrained; GGUF, Metal); the readers alone on v2's expiry boxes (crops
+  of the true boxes). The plan said about 15 minutes; S7 measured 26 to
+  31 s a v2-sized photo on Metal for one photo-arm pass (the laptop
+  swapping), so S13 times one photo of each VLM pass on an idle laptop
+  first and budgets from it. By tag, `other-face` and derived apart, by
+  design seen or unseen, with the table of where photos were lost and
+  the reading-against-understanding table.
 - **ExpDate test, on the cluster's CPUs**: the M3 pipeline (guard off: no
-  photo dates) and the fine-tuned VLM end to end; the readers alone on
-  the `exp` boxes (truth from `dmy_ann`) and the other date boxes (their
-  text). A's 502 of 655 from M0 isn't re-run. The VLM's agreement with
+  photo dates), the pipeline with the VLM's fine-tuned crop arm, and its
+  fine-tuned photo arm (constrained) end to end; the readers alone, the
+  crop arm among them, on the `exp` boxes (truth from `dmy_ann`) and the
+  other date boxes (their text). A's 502 of 655 from M0 isn't re-run. The VLM's agreement with
   ExpDate's own `exp` marks is reported beside it (decision 18's rule).
 
 ## Report
@@ -886,12 +1085,14 @@ R4), with a guard that refuses a second run unless given a written reason:
   VLM; ExpDate test), "What it shows" with every number read from the
   records, the table written before any run against what happened, the
   crop experiment, the crop suites by arm, stratum and tag, size and
-  speed, the VLM, the operating points, v2 by tag, cause and design.
+  speed, the VLM's two arms, reading against understanding, the operating
+  points, v2 by tag, cause and design.
 - Experiments, each with a README and a `summarise.py`: `m3-crop-reading`
-  (S2), `m3-crnn-data` (the three arms), `m3-ppocrv6` (off the shelf
-  against fine-tuned, and the route), `m3-vlm` (untrained against
-  fine-tuned, GGUF against HF), `m3-pipeline` (roles, the strip,
-  operating points).
+  (S2; the untrained VLM's row added in S7b), `m3-crnn-data` (the three
+  arms), `m3-ppocrv6` (off the shelf against fine-tuned, and the route),
+  `m3-vlm` (both arms: untrained against fine-tuned, GGUF against HF, free
+  against constrained, and photo against crop: reading against
+  understanding), `m3-pipeline` (roles, the strip, operating points).
 - `README.md`: M3's section and headline, including where it doesn't beat
   B. `CLAUDE.md`: the milestone row and any lesson that changed (S2's
   above all), with the owner's OK.
@@ -921,8 +1122,9 @@ src/bestbefore/
     parse.py          M3's parser on dates.py, roles inside a read, shelf life
     roles.py          beside(), choose_expiry(), the strip
     pipeline.py       photo -> expiry, with its trace
-    vlm.py            prompt, targets, examples, answers, the llama.cpp client (S7;
-                      scripts/score_vlm.py reads with it, tests/test_vlm.py)
+    vlm.py            both arms' prompts, targets, examples and answers, the photo arm's
+                      grammar, the llama.cpp client (S7, S7b; scripts/score_vlm.py
+                      reads with it, tests/test_vlm.py)
   store.py            TEXT_SHA256; store_train.py: text.json's export
 scripts/
   export_store_text.py, crop_experiment.py, make_crops.py, crop_sheet.py,
@@ -934,7 +1136,7 @@ scripts/
 slurm/
   m3_gpu.sbatch, m3_chain.sh, m3_cpu.sbatch (one CPU script, a task per argument:
   crop experiment, crops, visibility, smoke, route checks, the VLM set, GGUF, the VLM
-  smoke and validation, end to end, ExpDate test)
+  smoke and validation, the VLM's crop rows, end to end, ExpDate test)
 tests/
   test_reader_charset.py, test_reader_crops.py, test_reader_shards.py, test_reader_data.py,
   test_ctc.py (the decoder's spec), test_reader_metrics.py, test_crnn.py,
@@ -2433,6 +2635,73 @@ readers here see the same pixels at 64 minimum); the whole suite at
 `26dd923` (`tests/test_vlm.py` there on the login node: 54 passed, 1
 skipped).
 
+### S7b. The VLM's crop arm and the photo arm's grammar · laptop, then CPU jobs · *submits CPU jobs*
+
+Added 2026-11-30 with the owner, after S7 (decisions 23 to 26). It comes
+before S8 because it ends in cluster jobs, and S9's chain needs its code.
+
+**Goal:** the VLM's crop arm ready for S9's chain, and the untrained rows
+of both arms recorded before any fine-tuned run: the crop arm on S2's
+hand-drawn crops and on every crop suite, the photo arm held to its
+grammar.
+
+- **Code** (`reader/vlm.py`, `scripts/train_vlm.py`, `scripts/score_vlm.py`):
+  - the crop arm's fixed prompt (`vlm.CROP_PROMPT`) and a crop's inputs:
+    its view at its model size, the prompt, its text and `<|im_end|>` the
+    only labelled tokens;
+  - `train_vlm.py train --task crops`: the CTC stream's draw and cut
+    (`data.Mix` over `all`, `data.augmented_view` at R1's padding), seeded
+    per run and loader worker; `m3.BUDGET["vlm-crop"]` crops in
+    micro-batches of 16; checkpoints by decision 17 every 20%
+    (`m3.VLM_EVALS`) on real-val's and synth-val-v2's crops pooled, read
+    both ways in batches; the best kept; `--smoke` as the photo arm's
+    (float32 on a CPU, a probe held apart, merge, convert);
+  - a crop read both ways (decision 14), chosen as
+    `crop_scores.choose_turn` chooses, its confidence the least sure token
+    (decision 15);
+  - `score_vlm.py crops --suite <name>`: a suite through llama-server, with
+    the CTC readers' tallies (exact text, CER, right / wrong / none; by
+    stratum, tag, wide or tall; every read's confidence; seconds a read);
+    store crops' reads owner-only;
+  - the photo arm's grammar (`vlm.ANSWER_GRAMMAR`, as under
+    [Qwen3-VL-2B](#qwen3-vl-2b)), passed with each request
+    (`LlamaServer.ask(..., grammar=)`); `score_vlm.py val --grammar`.
+- **CPU jobs** (`m3_cpu.sbatch`, on S7's untrained GGUF and its projector):
+  - **`vlm-crop-smoke` first.** 100 reads of real-val's crops on 24 CPUs and
+    on 8, one server against several side by side, threads split: seconds
+    a read, which size every crop job here and in S11. Then the crop loop's
+    CPU smoke (6 steps, the probe's loss before and after, merge, convert):
+    its projector byte-identical to S7's, its merged model against its
+    GGUF on 20 real-val crops.
+  - **`vlm-s2`: S2's hand-drawn crops** (its own files, as S6's check read
+    them: real-val's 187 and the store's 198), the untrained crop arm at
+    pad 0, as cut and turned, scored by `crop_scores` into a new section of
+    `experiments/m3-crop-reading/README.md`, beside RapidOCR's and
+    PP-OCRv6's rows. R1 doesn't move: it counts `m3.CROP_READERS` only.
+  - **`vlm-crops <suite ...>`: every crop suite** (real-val, real-val-rot,
+    real-val-rot180, synth-val, synth-val-v2, store-val, store-train): the
+    untrained crop arm's rows, split by suite so each job stays under
+    `short`'s 6 h.
+  - **`vlm-val grammar`: the photo arm, constrained**, on every real-val
+    and store-val photo; the free rows are S7's.
+- **Tests:** a crop's target is its text and its loss mask covers the text
+  only; the crop stream draws the records `data.Mix` draws for the same
+  seed; two reads choose as `choose_turn` does; the grammar takes the
+  training target's own form and `null`, and nothing else (a fenced
+  answer, a date as printed, a range); a constrained answer always parses.
+
+**Check:** the untrained crop arm's rows on S2's crops and on every suite;
+the photo arm's constrained rows beside S7's free ones, each answer the
+grammar changed looked at (a none made right, a none made wrong); the crop
+smoke's probe loss falls and its merged GGUF reads real-val's crops as its
+HF model does, Q8_0's rounding aside (as S7 found for photos); 0 entries
+open to others.
+
+**Commits:** `docs: m3 plan, the vlm's crop arm and the photo arm's
+grammar` (this plan, first), `feat: the vlm's crop arm: examples, loop and
+scoring`, `feat: the photo arm's answers held to a grammar`, `docs: m3
+plan, S7b's untrained rows`
+
 ### S8. Roles, the strip and the pipeline · laptop
 
 - `reader/roles.py`, `reader/pipeline.py`, `scripts/score_pipeline.py`.
@@ -2462,11 +2731,15 @@ skipped).
   and the second names the first. A float32 run that stops too is left for
   the owner, never retried. The cost is at most one run's time (about
   0.6 h).
+- **The VLM's crop arm** (decision 23): `m3-vlm-crop-smoke` and
+  `m3-vlm-crop-ft-s0` join the chain after the photo arm's runs; `m3.py`
+  gains `BUDGET["vlm-crop"]`, `VLM_EVALS`, `VLM_ARMS` and R3's eligibility
+  (decision 26). Its runs wait for S7b's code.
 - **Tests:** `tests/test_m3_rules.py` on made-up records (a tie goes to
-  `all`, then the faster reader; the band at least 3; R4 per set; R5 and
-  R6 on made-up rows); readiness waits for each crop pile, the store text
-  and the code. A run stopped as non-finite is retried once with
-  `--no-amp`, and a stopped float32 run is not retried.
+  `all`, then the faster reader; the band at least 3; R3 never takes a VLM
+  row; R4 per set; R5 and R6 on made-up rows); readiness waits for each
+  crop pile, the store text and the code. A run stopped as non-finite is
+  retried once with `--no-amp`, and a stopped float32 run is not retried.
 - Dry runs on both machines; owner: `scontrol release <job>`.
 
 **Commits:** `feat: m3 chain and its decision rules`
@@ -2476,18 +2749,32 @@ skipped).
 Pull; the band, R2, R3; the crop suites by arm, stratum and tag; the
 store-train gap (memorisation); size and milliseconds a crop on the
 laptop's CPU (from ONNX, a few hundred real-val crops: light). READMEs of
-`m3-crnn-data` and `m3-ppocrv6`. **Commits:** `docs: m3 plan, S10's readers`
+`m3-crnn-data` and `m3-ppocrv6`. The VLM's crop rows join these tables in
+S11. **Commits:** `docs: m3 plan, S10's readers`
 
-### S11. VLM results · cluster, then a CPU job
+### S11. VLM results · cluster, then CPU jobs
 
-Merge, convert (GGUF), score validation on CPUs; HF against GGUF; R4 for
-the VLM. `m3-vlm`'s README. **Commits:** `docs: m3 plan, S11's vlm`
+- **The photo arm:** merge, convert (GGUF); real-val and store-val photos
+  on CPUs, free and constrained (decision 25); HF against GGUF on the free
+  answers; R4 on the constrained ones.
+- **The crop arm:** merge, convert; every crop suite through GGUF on CPUs
+  (split by suite, sized from S7b's smoke); HF against GGUF on real-val's
+  crops; R4.
+- **The reading table** ([Reading against understanding](#reading-against-understanding-decision-23),
+  table 1): every reader on the crop suites, wrong reads by synth-val-v2's
+  strata, size and seconds a read.
+- `m3-vlm`'s README: both arms, untrained against fine-tuned, free against
+  constrained.
+
+**Commits:** `docs: m3 plan, S11's vlm`
 
 ### S12. End to end on validation · CPU job, then laptop
 
 - `m3_cpu.sbatch e2e`: real-val and store-val photos through the
   pipeline with M2's stand-in detector: R4 per reader, R5, R6; the table
-  of where photos were lost; the VLM's photo answers beside it.
+  of where photos were lost; every reader at R6's threshold, the VLM's
+  crop arm among them (decision 23); the photo arm's answers beside them,
+  free and constrained; **the understanding table** (table 2).
 - B on v3-val's 5 photos (laptop, Scanify's venv: seconds), for R6's cap.
 - **Again once M2b's detector is chosen**: R6 recorded for it.
 
@@ -2495,12 +2782,15 @@ the VLM. `m3-vlm`'s README. **Commits:** `docs: m3 plan, S11's vlm`
 
 ### S13. The final test · laptop (v2), CPU job (ExpDate test) · once
 
-As [The final test](#the-final-test). **Commits:** `docs: m3 plan, S13's test`
+As [The final test](#the-final-test). First, on an idle laptop, one
+v2-sized photo through each VLM pass on Metal: its time sets the v2 pass's
+budget before the pass starts. **Commits:** `docs: m3 plan, S13's test`
 
 ### S14. Report · laptop
 
-`m3_report.py`, `results/m3_reader.md`, the experiments' READMEs, the
-README section, CLAUDE.md (owner's OK). **Commits:**
+`m3_report.py`, `results/m3_reader.md` (with both reading-against-
+understanding tables), the experiments' READMEs, the README section,
+CLAUDE.md (owner's OK). **Commits:**
 `feat: m3 report from the run records`, `docs: m3 results in the readme`
 
 ---
@@ -2512,9 +2802,10 @@ S1 ─► GPU job(s) held, environments
 S2 ─► [CPU: crop experiment] ─► R1: padding, turning
 S3 ─► [CPU: crop shards] ◄── gen-v2 (M2b S9's job)
 S4 (owner) ─► store text frozen ─► [CPU: store pile]
-S5 CRNN ─┐
-S6 PP-OCRv6 ─┼─► S9 chain ─► release ─► [GPU: CRNN x9, PP-OCRv6 x3, VLM] ─► S10, S11
-S7 VLM ──┘
+S5 CRNN ──────┐
+S6 PP-OCRv6 ──┤
+S7 VLM photos ┼─► S9 chain ─► release ─► [GPU: CRNN x9, PP-OCRv6 x3, VLM x2 arms] ─► S10, S11
+S7b VLM crops ┘   └─► [CPU: the crop arm's untrained rows, the photo arm constrained]
 S8 pipeline (after S4)                              S12 [CPU: end to end] ◄── M2b's detector
                                                     S13 [laptop v2, CPU ExpDate test] ─► S14
 ```
@@ -2528,14 +2819,15 @@ S8 pipeline (after S4)                              S12 [CPU: end to end] ◄─
 | 5 | S5 | the CRNN smoke passed |
 | 6 | S6 | PP-OCRv6's route proved |
 | 7 | S7 | the GGUF path proved, the untrained VLM scored |
+| 7b | S7b | the crop arm's code and untrained rows; the photo arm constrained |
 | 8 | S8 | the pipeline on training photos |
 | 9 | S9 | the GPU job released |
 | 10 | S10, S11 | R2, R3, the VLM |
 | 11 | S12 | operating points |
 | 12 | S13, S14 | M3's results |
 
-S2 to S8 run while the GPU job waits. S8 needs only S4. S12's second pass
-and S13 wait for M2b's detector.
+S2 to S8 (S7b among them) run while the GPU job waits. S8 needs only S4.
+S12's second pass and S13 wait for M2b's detector.
 
 ## Compute budget
 
@@ -2545,25 +2837,31 @@ and S13 wait for M2b's detector.
 | CRNN, 3 arms × 3 seeds | 9 | about 0.6 h (10M crops; the loader the limit) | 5.4 |
 | PP-OCRv6 fine-tune | 3 | about 0.5 h | 1.5 |
 | VLM smoke and fine-tune | 2 | 0.2 h; about 3 h (25,000 examples, about 700 tokens each) | 3.2 |
+| VLM crop arm: smoke and fine-tune (decision 23) | 2 | 0.2 h; about 1 to 3 h (100,000 crops, about 13 million tokens; checkpoints every 20%, batched) | 2.5 |
 | scoring (crop suites on the job's CPUs, VLM validation on the GPU) | 14 | 3-10 min | 1 |
-| **total** | | | **about 11, under one 3-day job** |
+| **total** | | | **about 14, under one 3-day job** |
 
 | CPU work (`short`) | Estimate |
 |---|---|
 | S2 crop experiment, about 7,000 reads | minutes |
 | S3 crops, about 700,000 | under an hour (took 6 minutes) |
 | S5 visibility measure, about 694,000 training crops | minutes (every pile's 699,398: 1 min 49 s) |
-| S7 VLM set (25,000 images) and GGUF checks | under an hour |
-| S11 VLM validation through GGUF, 199 photos | about 30 minutes |
+| S7 VLM set (25,000 images) and GGUF checks | under an hour (S7: six jobs, 1 h 5 min in all) |
+| S7b the untrained crop arm on S2's crops (about 800 reads) and every suite (about 10,600); the photo arm constrained (199 photos) | sized from its 100-read smoke; hours, split by suite |
+| S11 VLM photos through GGUF, 199 photos, free and constrained | about an hour (S7: 27 minutes a pass) |
+| S11 the fine-tuned crop arm on every suite | as S7b's suites |
 | S12 end to end, 199 photos, every reader | under an hour |
 | S13 ExpDate test, 665 photos (pipeline and VLM) | about 2 hours |
 
-**Laptop:** S13's v2 pass, about 15 minutes; S10's milliseconds a crop,
-seconds. Nothing else heavy.
+**Laptop:** S13's v2 pass, about 15 minutes for the CTC readers; the VLM's
+passes (the photo arm free and constrained, the crop arm in the pipeline)
+far longer on Metal (S7: 26 to 31 s a v2-sized photo, the laptop
+swapping), so S13 times them first; S10's milliseconds a crop, seconds.
+Nothing else heavy.
 
-**Storage** on the cluster: crops about 4 GB, the VLM set about 3 GB, the
-merged VLM 4.5 GB and its GGUF 2.6 GB, CTC checkpoints under 0.3 GB: about
-15 GB of 950.
+**Storage** on the cluster: crops about 4 GB, the VLM set about 3 GB, two
+merged VLMs 4.5 GB each and their Q8_0 files 1.8 GB each beside one 0.8 GB
+projector, CTC checkpoints under 0.3 GB: about 22 GB of 950.
 
 **Optimisations, fixed now:**
 
@@ -2575,7 +2873,9 @@ merged VLM 4.5 GB and its GGUF 2.6 GB, CTC checkpoints under 0.3 GB: about
   filters; every box read once per reader.
 - Two reads per crop for orientation, not four (wide or tall decides).
 - The VLM: visual tokens capped at about 1,875, LoRA with gradient
-  checkpointing, ExpDate photos at their own size.
+  checkpointing, ExpDate photos at their own size; one projector file for
+  every model (decision 24); the crop arm's checkpoint reads batched on
+  the GPU, its CPU suites split by suite across jobs.
 - Scoring through ONNX Runtime and llama.cpp on CPUs; GPU time only for
   training and the VLM's HF validation.
 - B's v1-val numbers from M0's records, not re-run.
@@ -2635,7 +2935,20 @@ results/           m3_reader.md (committed; runs/ is not)
   VLM on Metal at 26 to 31 s for a v2-sized photo with the laptop swapping:
   the VLM's two v2 passes alone could take an hour and a half there. S13
   times one photo on an idle laptop first.
-- **One VLM seed.** Its spread is unknown; said beside every VLM number.
+- **One seed a VLM arm.** Its spread is unknown; said beside every VLM
+  number.
+- **The VLM autocorrects.** A language model reading a worn or broken digit
+  can write a plausible one, which the parser can't catch (why TrOCR was
+  dropped, decision 1). Wrong reads by synth-val-v2's strata for every
+  reader, R4's threshold, and the crop arm's wrong reads set against
+  PP-OCRv6's in S11.
+- **The VLM's crop scoring is slow on CPUs.** About 10,600 reads a model
+  across the suites. S7b measures seconds a read first and splits the jobs
+  by suite; `short` was nearly full on 2026-11-30 (8 CPUs started where 24
+  waited a week), so the jobs ask for what the queue gives.
+- **The grammar turns some nones into wrong reads** (decision 25: 2 of
+  S7's store-val answers would). Both rows reported; R4 on the constrained
+  one.
 
 ## Later
 
@@ -2652,7 +2965,10 @@ results/           m3_reader.md (committed; runs/ is not)
 - **A learned role model** (positions of dates and keywords), if the veto
   rule loses expiries.
 - **Oriented boxes from the detector**, and tiled reading of small print.
-- **The VLM on detector crops** (detector-assisted), and **Qwen3-VL-4B or
+- **The VLM on detector panels**: a crop round a detected date with its
+  keywords around it, between the crop arm and the photo arm (the VLM on
+  detector crops moved into M3 as decision 23). **One adapter for both VLM
+  arms**, trained on both tasks (decision 24 keeps two). **Qwen3-VL-4B or
   8B**, if 2B shows promise.
 - **PP-OCRv6 tiny and medium**, a size sweep for M5.
 - **PP-OCRv6 trained over every padded frame**, as PaddleOCR trains it: S6's
