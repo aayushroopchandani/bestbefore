@@ -58,6 +58,7 @@ from pathlib import Path
 from .. import derived, expdate, m2, m2b, store, store_text, store_train, yolo
 from ..config import expdate_dir, store_train_dir
 from ..runs import read_json
+from ..samples import Box
 from . import parse
 
 MIN_CLASSLESS = 3       # decision 9: class-less tokens of at least 3 characters
@@ -279,9 +280,10 @@ def store_items(name: str, entry: dict, meta: dict, lines: list[XYXY], as_cut: b
     return items
 
 
-def _store(part: str, as_cut: bool) -> Iterator[Photo]:
-    """The export's photos of one part (train or val), in numbered order,
-    from its upright copies."""
+def _store_lines(part: str) -> Iterator[tuple[str, Path, dict, dict, list[XYXY]]]:
+    """The export's photos of one part (train or val), in numbered order:
+    each one's name, upright copy, text.json entry, manifest entry and its
+    label file's boxes (0..1, in order), checked against the manifest."""
     folder = store_train_dir()
     text = json.loads(store_text_path().read_text())
     manifest = json.loads((folder / store_train.MANIFEST).read_text())
@@ -295,8 +297,42 @@ def _store(part: str, as_cut: bool) -> Iterator[Photo]:
         if len(lines) != len(manifest["photos"][name]["labels"]):
             raise ValueError(f"{name}: {len(lines)} label lines, the manifest lists "
                              f"{len(manifest['photos'][name]['labels'])}")
-        if items := store_items(name, entry, manifest["photos"][name], lines, as_cut):
+        yield name, image, entry, manifest["photos"][name], lines
+
+
+def _store(part: str, as_cut: bool) -> Iterator[Photo]:
+    """The export's photos of one part (train or val), in numbered order,
+    from its upright copies."""
+    for name, image, entry, meta, lines in _store_lines(part):
+        if items := store_items(name, entry, meta, lines, as_cut):
             yield Photo(image, tuple(items))
+
+
+@dataclass(frozen=True)
+class StoreLayout:
+    """One numbered store photo with every box of its label file (S8's
+    roles and pipeline read dates and keywords together): its upright copy
+    and size, each box in pixels by its store label (expiry, mfg,
+    other_date, due, prod, code) in the label file's order, its text.json
+    entry (dates by line, with text and turn; shelf-life boxes; month) and
+    its manifest entry (design, tag)."""
+    name: str
+    image: Path
+    size: tuple[int, int]
+    boxes: tuple[Box, ...]
+    entry: dict
+    meta: dict
+
+
+def store_layouts(part: str) -> Iterator[StoreLayout]:
+    """The export's photos of one part, train or val, each as a StoreLayout."""
+    from PIL import Image
+    from . import crops
+    for name, image, entry, meta, lines in _store_lines(part):
+        with Image.open(image) as im:
+            size = im.size
+        boxes = tuple(Box(label, crops.to_pixels(xyxy, size)) for label, xyxy in zip(meta["labels"], lines))
+        yield StoreLayout(name, image, size, boxes, entry, meta)
 
 
 # --- The piles -----------------------------------------------------------------------

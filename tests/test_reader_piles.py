@@ -325,6 +325,18 @@ def test_the_store_suites_lie_as_cut_with_the_owners_turn_as_truth(tmp_path, mon
     assert val.image.parent.name == "val" and [(i.turn, i.tags["upright"]) for i in val.items] == [(0, 2)]
 
 
+def test_store_layouts_give_every_box_in_pixels_by_its_store_label(tmp_path, monkeypatch):
+    """S8's roles and pipeline read a store photo's dates and keywords together."""
+    _fake_store_export(tmp_path, monkeypatch)
+    [train] = piles.store_layouts("train")
+    assert train.name == "v1-0001" and train.image.parent.name == "train_0" and train.size == (400, 300)
+    assert [b.label for b in train.boxes] == ["expiry", "mfg", "due"]
+    assert train.boxes[1].xyxy == pytest.approx((250, 40, 280, 190), abs=1e-3)
+    assert [b["turn"] for b in train.entry["boxes"]] == [0, 3] and train.meta["tag"] == "clean"
+    [val] = piles.store_layouts("val")
+    assert val.name == "v1-0002" and val.size == (300, 400) and val.image.parent.name == "val"
+
+
 def test_the_store_piles_wait_for_the_frozen_text_of_this_export(tmp_path, monkeypatch):
     folder = _fake_store_export(tmp_path, monkeypatch)
     monkeypatch.setattr(store_text, "TEXT_SHA256", "e" * 64)
