@@ -33,7 +33,12 @@ S7b). S7b done 2026-12-01 (the crop arm's code and its untrained rows:
 S2's store crops 189 / 4 / 5, the most of the three readers, real-val's
 165 / 9 / 9; the photo arm held to the grammar names an expiry on every
 photo that has one, right or wrong: real-val 140 / 17 / 0, store-val
-13 / 17 / 0; jobs `74537` to `74541`). Next: S8. M2b is done
+13 / 17 / 0; jobs `74537` to `74541`). S8 done 2026-12-01, laptop only
+(roles, the strip and the pipeline: the plan's role measure reproduced;
+with true reads the rules answer 62 / 0 / 2 on the 64 training photos
+that print an expiry and claim nothing on the 8 that show none; the strip
+as decision 12 sets it holds an estimated 4 of the 8 derived phrases;
+`score_pipeline.py` ready for S12). Next: S9. M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
 one of M2b's outputs says so. The learnings
@@ -160,8 +165,9 @@ cut and gives the untrained readers' honest numbers.
 ### What the store photos hold
 
 Measured 2026-11-11 on the frozen labels with M2b's splits (scratch
-scripts; S8 makes the role numbers reproducible). Design facts come from
-the training parts only; validation is counted, not looked into.
+scripts; S8 made the role numbers reproducible:
+`experiments/m3-pipeline/measure_roles.py`, and S8's record). Design facts
+come from the training parts only; validation is counted, not looked into.
 
 | | Photos | Date boxes | expiry | mfg | other |
 |---|---:|---:|---:|---:|---:|
@@ -3044,6 +3050,187 @@ tallies (counted for synth-val only).
 **Commits:** `feat: roles that veto the latest date, the shelf-life strip`,
 `feat: the m3 pipeline, photo to expiry with its trace`
 
+**Done 2026-12-01** (laptop only: no cluster job, no pull). `reader/roles.py`,
+`reader/pipeline.py`, `scripts/score_pipeline.py`, and
+`experiments/m3-pipeline/` (`measure_roles.py`, `draw_roles.py` and a README
+with every table). The plan's role measure is reproduced exactly; turned
+by S4's turns, with a keyword inside the read first, expiries take
+54 / 2 / 8; with true boxes and reads the rules answer 62 / 0 / 2 on the 64
+training photos that print an expiry, claim nothing on the 8 that show
+none, and are never wrong; decision 12's strip holds an estimated 4 of the
+8 derived phrases. Only v1-train and v3-train were looked into.
+
+Before the code:
+
+- **The state:** the laptop at `49f4cef`, equal to `origin/main`, the
+  owner's M2c work uncommitted and left alone; the cluster's checkout at
+  `b0fbc37` (only `docs:` commits since); `squeue --me`: `73946` and
+  `73947`, held, nothing else. They stay held (S9 releases them).
+
+Departures, each called out:
+
+- **`piles.store_layouts`** (new; `_store` now reads through
+  `_store_lines`, yielding what it did): each numbered store photo with
+  every box in pixels by its store label, its text.json and manifest
+  entries. The measure, the drawings and `score_pipeline.py` read it.
+- **`experiments/m3-pipeline/` began here** with `measure_roles.py` and
+  `draw_roles.py` (the plan named a `summarise.py`; S12 adds the operating
+  points). Its README goes in with this record, its scripts with the roles
+  commit.
+- **Signatures beyond the plan's:** `choose_expiry` returns a `Choice` (the
+  expiry, why, and the date answered or vetoed), not a tuple;
+  `life_strip(due, size, turn)` takes the photo's size and the date's turn,
+  not the image (a sideways strip runs up or down the photo). Added
+  `nearest`, `role_of`, `dates_in`, `plausible`, `free_due`, `strips`,
+  `manufactured`, `derive`.
+- **What the plan left open, settled here** (each tested first):
+  - *just above*: horizontal overlap at least half the smaller width, and
+    0.3 of a height of overlap allowed, as on the line. Of the readings
+    tried, the only one that gives the plan's numbers (any overlap: mfg
+    42 / 6 / 10).
+  - *a tie* between two keywords at one gap goes to the first given. The
+    plan's scratch script gave it to the due word; the measure shows both.
+  - *a read's role*: a keyword inside the read first (`parse.roles_in`),
+    then the boxes. A read holding both kinds of word leaves it to the
+    boxes.
+  - *a read's dates*: every one (a range gives two), each with the read's
+    role.
+  - *"the only date"*: one value among the dates in the window, however
+    often read; the window drops first, as decision 13 says ("dropped as a
+    candidate").
+  - *the latest date read twice with contradictory roles*: vetoed (a wrong
+    date is worse than none).
+  - *one detector threshold* for date and keyword boxes alike (R6's).
+  - *the strip*: only where a date was vetoed (`mfg` or `past`); every free
+    due word's strip, the one nearest the vetoed date first, cut in that
+    date's frame and read once at its turn. **Its shelf life counts from
+    the earliest date read as a manufacture date** (`roles.manufactured`),
+    the vetoed date only when none is (a lone date). Decision 12 says "plus
+    the mfg date"; on one design the vetoed date is an import date (below).
+  - *the trace*: a derived photo that claims a printed date is lost at
+    `role`, one whose strip reads no phrase at `derived`; a photo with no
+    expiry in frame is `right` with none and `role` with a claim, its score
+    kept apart (as M0's). R4's `--min-score` drops a read before the rules;
+    a found expiry box whose read was dropped is lost at `reader`.
+- **`score_pipeline.py`'s choices:** sets real-val (the keyword rule's
+  expiry and the boxes of the dates holding it: 158 photos, 157 with an
+  expiry, each with one box, 7 dropped by the rule, as S7 scored them),
+  store-val and store-train; store set v2 and ExpDate test refused (S13's).
+  `THRESHOLDS` 0.01 to 0.5 (S12 may pass others), every date box read down
+  to the lowest; `--min-score` (R4), `--no-strip` (R5), `--detector
+  m2-<run> | m2b-<run>`, its `last.pt` checked against the recorded
+  SHA-256 (decision 21's stand-in by default); readers `ppocrv6`,
+  `onnx:PATH:crnn|ppocrv6`, `vlm:MODEL,MMPROJ` (`score_vlm`'s servers).
+  Per-photo rows owner-only under `$CHECKPOINT_DIR/m3/pipeline/<run>/`, the
+  run record counts only.
+
+What was found (`experiments/m3-pipeline/README.md` holds every table,
+each printed by `measure_roles.py`):
+
+- **The plan's role measure is reproduced exactly**, 39 / 3 / 8 and
+  40 / 8 / 10, with the plan's numbers and the two readings above. The
+  export holds 74 training mfg boxes, not 75: the 75th is S6's slip of the
+  pen (1.1 by 3.8 px), one of the plan's 31 tall boxes, so 30 here
+  (expiry 14, mfg 16). The plan's table is rebuilt from the export (the
+  slip, and M2b's 3 added dates on training photos, 1 on validation).
+- **Turned by S4's turns, the tall boxes take their own words:** expiry
+  11 / 2 / 1, mfg 13 / 0 / 3; all boxes, expiry 51 / 5 / 8, mfg 55 / 7 / 12;
+  with a keyword inside the read first, **expiry 54 / 2 / 8**, mfg 58 / 7 / 9.
+  Every tall box has turn 1 or 3, every wide one 0 or 2 (2 upside down). The
+  8 expiries with no role have no keyword within reach (none printed, or a
+  header out of range); they are still the latest date.
+- **The drawings** (85 panels on 15 sheets, owner-only, looked at before
+  the numbers were set): every sideways panel stands upright and each date
+  takes the word on its line. What remains is layout, not numbers: label
+  columns half a line off their dates (the 3 ties, and the 7 mfg dates that
+  take a due word: harmless to the veto, the expiry being later); a
+  slanted date spanning two lines of left-aligned labels of different
+  lengths, the nearer by word length alone a `prod` word; a glued `EXP.`
+  boxed with its full stop 0.43 of a height into its date, which then
+  takes the `IMPORT.` word above. Every larger GLUE breaks another expiry,
+  a tightly stacked `MFG` box from the line above then counting as on its
+  line: 0.4 rescues nothing (expiry 53 / 3 / 8), 0.5 the glued pack's mfg
+  date, 0.6 its expiry too, the same 54 / 2 / 8 with another box wrong. A
+  tie-break by the larger overlap across the line changed no count (a
+  scratch check). **`beside()`'s numbers stay the
+  plan's:** line overlap 0.5, line gap 4, above overlap 0.5, above gap 2,
+  GLUE 0.3.
+- **The rules' upper bound** (true boxes, S4's text and turn, each photo's
+  month): printed expiries **62 / 0 / 2**, the 2 nones the two wrong `prod`
+  roles above; the 8 derived photos none by the rules alone, as decision
+  11 means; **no date claimed** on the 4 other-face photos showing an mfg
+  date nor the 4 showing none. **No wrong read anywhere.**
+- **The window never dropped an expiry:** it dropped 5 mfg and 2 other
+  dates more than 24 months before their photo, and was off for 64 dates
+  (25 of the 64 printed photos have no EXIF month).
+- **The plan's 4 "other" dates** (frozen labels) and the 2 M2b's review
+  added on the photos without an expiry: 4 of the 6 come after the mfg
+  date, an import date on one design and so the latest date on its photo;
+  2 equal the mfg value. All 6 take the `mfg` role from a `prod` word
+  beside them (the import dates from their `IMPORT DATE` word), so the veto
+  holds and none is claimed. Without that role, the 4 photos with an import
+  date would answer it.
+- **The strip, as decision 12 sets it (12 × 1.4), holds an estimated 4 of
+  the 8 derived phrases.** Every derived training photo has exactly one
+  free due word. The other 4 are one design, whose `BEST BEFORE 24 MONTHS
+  FROM DATE OF MANUFACTURE` runs 14.8 to 23.3 of its due word's heights past
+  the word (3) or rises on a tilt across 2.26 heights (1). Longer strips,
+  a what-if: 16 heights 6 / 0 / 2, 20 and 24 heights 7 / 0 / 1.
+- **A flaw found and fixed before committing:** with the shelf life counted
+  from the vetoed date, that design's expiry came from its import date
+  (2 wrong at 16 heights, 3 at 20 and 24); counted from the earliest
+  manufacture date, none is wrong.
+- **The pipeline's smoke** (laptop, 2 store-train photos, M2's stand-in,
+  PP-OCRv6 off the shelf, the default sweep): 3.2 s wall; the detector
+  0.61 s a photo (its warm-up included), reading 0.044 s; 10 and 35
+  detector boxes at 0.001, 2 date boxes each at or above 0.01; both right at
+  every threshold, the sideways photo read at its S4 turn. 0 entries open
+  to others; the run's folders deleted after.
+- **The VLM's crop arm through the same pipeline** (laptop, Metal, one
+  server, one store-train photo at threshold 0.3: 4 reads): 17.4 s wall
+  with the server's start, reads 2.7 s; right. **Its turn is a weaker
+  guide to a date's frame:** an upright expiry read the same at 180° at the
+  same confidence (1.0) and that read was kept, so `beside()` judged its
+  role upside down (no harm here: the latest date, nothing to veto). The
+  VLM reads turned text as printed: S7b kept the right way up on 60 of
+  store-val's 63 crops and 172 of real-val's 187, where S2's two
+  recognisers chose it on every tall crop. A wrong frame can lose a veto
+  or take a wrong role. The run's folders deleted, no server left running.
+
+Tests: `tests/test_roles.py` 63 (beside on upright, sideways and upside-down
+layouts, glued words, two dates on a line, a range, a keyword between two
+dates; the veto, the lone date, ties; the window's edges, exactly 24
+before and 120 after kept, one month further dropped, off without a
+month; the strip's geometry, free due words, the manufacture date);
+`tests/test_pipeline.py` 24 (the suites' cut, decision 14 at four quarter
+turns, the floor and threshold, min_score, the strip, every way a photo is
+lost, the script's photos and refusals); `tests/test_reader_piles.py` 1
+more. Each commit on its own, in a worktree (its own `src`, `.env`'s paths
+made absolute, `data/` linked, nothing skipped): the roles commit 187
+passed (roles, piles, vlm, crop_scores, store_text), its
+`measure_roles.py` printing the same tables; the pipeline commit the
+laptop's 472 reader-related tests passed in 2 min 42 s. A worktree without
+`data/` skips one VLM test (`store.DATA_DIR` sits under the repo root, not
+in `.env`).
+
+**Not checked:** the rules on real reads and detector boxes, and any
+validation photo (S12); `beside()`'s numbers on a detector's boxes, looser
+or tighter than hand-drawn ones (S12); the strip on real reads (every read
+here an estimate from S4's phrase boxes, the characters taken as evenly
+spread on one line); how often the VLM's turn misleads `beside()` over a
+set (S12); the window's fallback, where an expiry misread out of the
+window leaves the next date, claimed if it has no role and isn't alone
+(tested as decision 13 says; no training photo shows it with true reads);
+the cluster (nothing pulled, nothing run) and the whole test suite (the
+laptop ran the reader-related files only).
+
+**For the owner:** decision 12's strip is too short for one design's
+phrase. Lengthening it to 24 due-word heights (or 20) holds 7 of the 8
+derived training phrases by the estimate, none wrong, against 4 now; it
+costs a longer crop (24 × 1.4 is about 17:1; the CRNN squeezes past 10:1,
+PP-OCRv6 doesn't). A change to decision 12, so it waits for the owner;
+R5 then judges the strip on store-val in S12.
+
 ### S9. The chain and the rules · laptop · *releases the GPU job*
 
 - `m3.py`'s rules, `scripts/m3_chain.py`, `slurm/m3_chain.sh`,
@@ -3292,6 +3479,13 @@ results/           m3_reader.md (committed; runs/ is not)
   on the phone or misjudges.
 - **A learned role model** (positions of dates and keywords), if the veto
   rule loses expiries.
+- **A date's frame for the VLM's crop arm from elsewhere** (S8): the turn a
+  CTC reader keeps, or the turn most of the photo's dates take, if S12
+  finds the crop arm's own turn (it reads turned text as printed) leads
+  `beside()` to wrong roles.
+- **Label columns half a line off their dates** (S8's drawings): a role by
+  alignment across the line before the gap, if detector boxes show the
+  ties and near-ties hand-drawn boxes do.
 - **Oriented boxes from the detector**, and tiled reading of small print.
 - **The VLM on detector panels**: a crop round a detected date with its
   keywords around it, between the crop arm and the photo arm (the VLM on
