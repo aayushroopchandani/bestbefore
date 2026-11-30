@@ -188,9 +188,9 @@ def train(args) -> None:
     if args.smoke:
         recipe.update(micro=SMOKE["micro"], accum=SMOKE["accum"])
     root = args.set or set_dir()
-    env = shards.open_pile(root)
-    kinds = vlm.kinds(env)
-    env.close()
+    t0 = time.time()
+    kinds = vlm.kinds(root, workers=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else 4)
+    kinds_seconds = round(time.time() - t0, 1)
     order = vlm.epoch(kinds, np.random.default_rng(args.seed))
     per_step = recipe["micro"] * recipe["accum"]
     if args.smoke:
@@ -217,7 +217,8 @@ def train(args) -> None:
     model.config.use_cache = False
     model = with_lora(model, args.seed)
     n_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    runs.update_run(record, load_seconds=round(time.time() - t0, 1), trainable_parameters=n_train)
+    runs.update_run(record, kinds_seconds=kinds_seconds, load_seconds=round(time.time() - t0, 1),
+                    trainable_parameters=n_train)
     print(f"{name}: {steps} steps of {per_step}, {n_train:,} trainable, on {device} in {dtype}", flush=True)
 
     probe = {}

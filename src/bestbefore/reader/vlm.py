@@ -717,16 +717,38 @@ def answer_with(model, processor, image: Image.Image, max_new_tokens: int = 64) 
             "seconds": round(time.perf_counter() - t0, 3)}
 
 
-def kinds(env: lmdb.Environment) -> list[str]:
-    """Every record's kind, in key order, reading only each record's head
-    (LMDB maps the values: the JPEGs behind them are never touched)."""
+def _kinds_in(args: tuple[Path, int, int]) -> list[str]:
+    root, start, stop = args
+    env = shards.open_pile(root)
     out = []
-    with env.begin(buffers=True) as txn:
-        for i in range(shards.count(env)):
-            value = txn.get(key_of(i).encode())
-            (n,) = struct.unpack(">I", bytes(value[:4]))
-            out.append(json.loads(bytes(value[4:4 + n]))["kind"])
+    try:
+        with env.begin(buffers=True) as txn:
+            for i in range(start, stop):
+                value = txn.get(key_of(i).encode())
+                (n,) = struct.unpack(">I", bytes(value[:4]))
+                out.append(json.loads(bytes(value[4:4 + n]))["kind"])
+    finally:
+        env.close()
     return out
+
+
+def kinds(root: Path, workers: int = 1) -> list[str]:
+    """Every record's kind, in key order, reading only each record's head
+    (LMDB maps the values: the JPEGs behind them are never touched). On
+    Lustre each head is a cold page read: one process took over 6 minutes
+    for the set's 23,685 (S7), so `workers` processes read ranges of it at
+    once, as make_vlm_set.py --check does. Every open is closed before it
+    returns: a loader forked later must not inherit one (S7, job 74162)."""
+    env = shards.open_pile(root)
+    n = shards.count(env)
+    env.close()
+    step = max(1, -(-n // (workers * 8)))
+    ranges = [(root, s, min(s + step, n)) for s in range(0, n, step)]
+    if workers <= 1:
+        return [k for r in ranges for k in _kinds_in(r)]
+    from multiprocessing import Pool
+    with Pool(workers) as pool:
+        return [k for part in pool.imap(_kinds_in, ranges) for k in part]
 
 
 def score_answer(truth: Answer | None, said: dict) -> dict:

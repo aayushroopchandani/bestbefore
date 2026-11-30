@@ -439,10 +439,13 @@ def test_answers_are_scored_field_by_field():
 def test_kinds_are_read_from_the_records_heads(tmp_path):
     from bestbefore.reader import shards
     jpeg = vlm.encode(Image.new("RGB", (64, 64)).resize((256, 256)))
+    want = ["store", "gen", "negative-mfg", "gen", "expdate-real"] * 7
     with vlm.Writer(tmp_path / "s") as w:
-        for kind in ("store", "gen", "negative-mfg"):
+        for kind in want:
             w.add(jpeg, vlm.Answer(None, None), kind, "x")
-    assert vlm.kinds(shards.open_pile(tmp_path / "s")) == ["store", "gen", "negative-mfg"]
+    assert vlm.kinds(tmp_path / "s") == want
+    assert vlm.kinds(tmp_path / "s", workers=3) == want
+    shards.open_pile(tmp_path / "s").close()       # nothing left open in this process
 
 
 # --- The GGUF path's pieces ----------------------------------------------------------------------
