@@ -6,6 +6,11 @@
 
 RUN is the laptop's copy of the job's run folder (crops.json, reads.jsonl,
 read.json), by default the newest data/store/runs/*-m3-crop-experiment.
+Section 6 (S7b): the untrained VLM's crop arm on the same crops, from the
+laptop's copy of its own folder (`score_vlm.py s2`'s: crops.json,
+reads.jsonl, summary.json), by default the newest
+data/store/runs/*-m3-crop-vlm-*; skipped when there is none. Its reads are
+scored again the same way and checked against its summary.json.
 Every read is scored again with the frozen parser (m3.check_parser,
 crop_scores.score_rows); the counts are checked against the job's
 summary.json and R1 (m3.crop_recipe) against results/runs/m3-decisions.json,
@@ -47,7 +52,11 @@ def table(head: list[str], rows: list[list[str]], left: int = 3) -> str:
     return "\n".join(out + ["| " + " | ".join(r) + " |" for r in rows])
 
 
-def whole_photo(rows: list[dict], pad: float) -> str:
+PICKS = [("rapidocr", "full"), ("rapidocr", "turned"), ("ppocrv6", "full"), ("ppocrv6", "turned")]
+VLM = "qwen3vl"         # the crop arm's reads (S7b), score_vlm.VLM_READER
+
+
+def whole_photo(rows: list[dict], pad: float, picks: list[tuple[str, str]] = PICKS) -> str:
     """v1's expiry crops against baselines A and B on the whole photo, by tag."""
     names = json.loads((store.DATA_DIR / "train_names.json").read_text())["photos"]
     base = {}
@@ -55,18 +64,19 @@ def whole_photo(rows: list[dict], pad: float) -> str:
         run = sorted(STORE_RUNS.glob(f"*-baseline-{reader}-store"))[0]   # M0's, the first run
         with open(run / "results.jsonl") as f:
             base[reader] = {r["id"]: r["score"] for r in map(json.loads, f)}
-    picks = [("rapidocr", "full"), ("rapidocr", "turned"), ("ppocrv6", "full"), ("ppocrv6", "turned")]
     by_tag: dict[str, dict[str, Counter]] = {}
     for r in rows:
         if r["set"] != "store" or r["label"] != "expiry" or not r["photo"].startswith("v1-") or r["pad"] != pad:
             continue
-        if (r["reader"], r["mode"]) not in picks:
+        once = (r["reader"], r["mode"]) == ("rapidocr", "full")       # one row per photo: A and B counted on it
+        if (r["reader"], r["mode"]) not in picks and not once:
             continue
         photo = names[r["photo"]]["photo"]
         for tag in (r["tag"], "all"):
             group = by_tag.setdefault(tag, {})
-            group.setdefault(f"{r['reader']}/{r['mode']}", Counter())[r["outcome"]] += 1
-            if r["reader"] == "rapidocr" and r["mode"] == "full":    # once per photo
+            if (r["reader"], r["mode"]) in picks:
+                group.setdefault(f"{r['reader']}/{r['mode']}", Counter())[r["outcome"]] += 1
+            if once:
                 for reader in ("a", "b"):
                     group.setdefault(reader.upper(), Counter())[base[reader][photo]] += 1
     cols = ["A", "B"] + [f"{a}/{b}" for a, b in picks]
@@ -168,10 +178,60 @@ def main() -> None:
     print(f"\n### 5. v1's expiry crops against the whole photo (M0's baselines), pad {recipe['pad']:g}\n")
     print(whole_photo(rows, recipe["pad"]))
 
+    vlm_runs = sorted(STORE_RUNS.glob("*-m3-crop-vlm-*"))
+    if vlm_runs:
+        problems += vlm_section(vlm_runs[-1], rows, counts, ms, used["pad"])
+
     if problems:
         print("\nPROBLEMS:\n  " + "\n  ".join(problems))
         sys.exit(1)
-    print("\nThe job's summary and R1's record agree with the reads scored again here.")
+    print("\nThe job's summary and R1's record agree with the reads scored again here"
+          + (", and so does the VLM's." if vlm_runs else "."))
+
+
+def vlm_section(run: Path, s2_rows: list[dict], s2_counts: dict, s2_ms: dict, pad: float) -> list[str]:
+    """Section 6 (S7b): the untrained VLM's crop arm on S2's crops, beside
+    the two recognisers alone at the same pad."""
+    info = json.loads((run / "crops.json").read_text())
+    with open(run / "reads.jsonl") as f:
+        reads = [json.loads(line) for line in f]
+    rows = crop_scores.score_rows(info["crops"], reads, readers=(VLM,), modes=("alone", "turned"), pads=(pad,))
+    counts, ms = crop_scores.tally(rows), crop_scores.mean_ms(rows)
+    summary = json.loads((run / "summary.json").read_text())
+    problems = [] if summary["counts"] == counts else [f"{run.name}: its summary.json differs from its reads"]
+    if len(info["crops"]) != len({r["key"] for r in s2_rows}):
+        problems.append(f"{run.name}: read {len(info['crops'])} crops, S2 {len({r['key'] for r in s2_rows})}")
+    record = Path(info["run"]).name
+    server = summary["server"]
+    print(f"\n### 6. The untrained VLM's crop arm (S7b)\n")
+    print(f"Run {record}: Qwen3-VL-2B (S7's Q8_0 GGUF, untrained) on the same {len(info['crops'])} crops at pad "
+          f"{pad:g}, {summary['reads']} reads in {summary['wall_seconds']:.0f} s ({summary['seconds_a_read']} s a "
+          f"read) by {server['servers']} llama-server(s) of {server['threads']} threads; parser "
+          f"{summary['parse_sha256'][:12]}. Cells are right / wrong / none.\n")
+    both = {**s2_counts, **counts}
+    both_ms = {**s2_ms, **ms}
+    configs = [(r, m) for r in m3.CROP_READERS for m in ("alone", "turned")] + [(VLM, "alone"), (VLM, "turned")]
+    names = {c: crop_scores.config_name(*c, pad) for c in configs}
+    sets = ["real-val", "store", "store-train", "store-val"]
+    print(table(["reader", "runs", "pad", *sets, "real-val exact", "ms a crop"],
+                [[r, m, f"{pad:g}", *(cell(both[names[(r, m)]].get(x)) for x in sets),
+                  str(both[names[(r, m)]]["real-val"]["exact"]), str(both_ms[names[(r, m)]])] for r, m in configs]))
+    tags = [t for t in TAGS if both[names[configs[0]]].get(f"tag:{t}")]
+    print("\nStore crops by tag:\n")
+    print(table(["reader", "runs", "pad", *(f"{t} ({both[names[configs[0]]][f'tag:{t}']['n']})" for t in tags)],
+                [[r, m, f"{pad:g}", *(cell(both[names[(r, m)]].get(f"tag:{t}")) for t in tags)] for r, m in configs]))
+    groups = ["shape:wide", "shape:tall", "label:expiry", "label:mfg"]
+    print("\nStore crops by shape and label:\n")
+    print(table(["reader", "runs", "pad", *(f"{g.split(':')[1]} ({both[names[configs[0]]][g]['n']})" for g in groups)],
+                [[r, m, f"{pad:g}", *(cell(both[names[(r, m)]].get(g)) for g in groups)] for r, m in configs]))
+    print(f"\nv1's expiry crops against the whole photo, pad {pad:g}:\n")
+    print(whole_photo(s2_rows + rows, pad, [("ppocrv6", "turned"), (VLM, "alone"), (VLM, "turned")]))
+    turned = Counter((r["shape"], r["k"]) for r in rows if r["mode"] == "turned")
+    wrong = [r for r in rows if r["mode"] == "turned" and r["outcome"] == "wrong"]
+    print(f"\nTurned reads kept: " + "; ".join(f"{shape} at {k * 90}°: {n}" for (shape, k), n in sorted(turned.items()))
+          + f". Wrong reads, turned: {len(wrong)} ("
+          + ", ".join(f"{r['set']} {r['label']} {r['text']!r} for {r['truth']}" for r in wrong) + ").")
+    return problems
 
 
 if __name__ == "__main__":

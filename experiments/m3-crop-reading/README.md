@@ -329,6 +329,99 @@ Wrong reads on store crops, alone with turning at that pad, by label: ppocrv6 mf
   to letters (`FE8 2025`) made a wrong date; a later parser version could
   refuse a numeric part with a letter touching it.
 
+## Added in S7b: the untrained VLM on the same crops
+
+M3's plan (decision 23) reads crops with Qwen3-VL-2B too, its **crop arm**:
+the crop alone, a fixed prompt (*Write the text in this image exactly as
+printed. Answer with the text only.*), the reply scored as a recogniser's
+read. Before any fine-tuning, S7b read S2's own crop files with it, so its
+untrained row stands beside the two recognisers'. **R1 doesn't move:** it
+counts RapidOCR and PP-OCRv6 only (`m3.CROP_READERS`).
+
+Job `74541` (`slurm/m3_cpu.sbatch vlm-s2 2`, `scripts/score_vlm.py s2`,
+commit `b0fbc37`), on `cn2` of `short`, 2026-12-01, 02:15 to 02:50 (34 min
+40 s): asked for 8 CPUs, given the 4 the queue had free (two llama-servers
+of 2 threads). S7's untrained Q8_0 GGUF; the crops at R1's pad 0 as cut,
+then turned (tall at 90° and 270°, wide at 0° and 180°, the read kept as
+decision 14 keeps it: the one holding a date, then the more confident).
+`summarise.py` scores every read again and checks it against the job's
+summary (they agree). Pasted as it prints:
+
+Run 20261201-021505-m3-crop-vlm-untrained: Qwen3-VL-2B (S7's Q8_0 GGUF, untrained) on the same 385 crops at pad 0, 811 reads in 2055 s (2.533 s a read) by 2 llama-server(s) of 2 threads; parser 026755390a03. Cells are right / wrong / none.
+
+#### 6. The untrained VLM's crop arm (S7b)
+
+| reader | runs | pad | real-val | store | store-train | store-val | real-val exact | ms a crop |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| rapidocr | alone | 0 | 147 / 7 / 29 | 127 / 0 / 71 | 84 / 0 / 54 | 43 / 0 / 17 | 138 | 40.1 |
+| rapidocr | turned | 0 | 147 / 7 / 29 | 165 / 0 / 33 | 110 / 0 / 28 | 55 / 0 / 5 | 137 | 84.8 |
+| ppocrv6 | alone | 0 | 172 / 4 / 7 | 142 / 2 / 54 | 95 / 1 / 42 | 47 / 1 / 12 | 169 | 101.6 |
+| ppocrv6 | turned | 0 | 172 / 5 / 6 | 181 / 4 / 13 | 124 / 3 / 11 | 57 / 1 / 2 | 169 | 151.0 |
+| qwen3vl | alone | 0 | 163 / 8 / 12 | 182 / 3 / 13 | 124 / 3 / 11 | 58 / 0 / 2 | 163 | 5075.1 |
+| qwen3vl | turned | 0 | 165 / 9 / 9 | 189 / 4 / 5 | 130 / 4 / 4 | 59 / 0 / 1 | 165 | 10099.7 |
+
+Store crops by tag:
+
+| reader | runs | pad | other-face (5) | sideways (45) | dot-matrix (40) | small-print (34) | clean (74) |
+|---|---|---|---:|---:|---:|---:|---:|
+| rapidocr | alone | 0 | 5 / 0 / 0 | 0 / 0 / 45 | 24 / 0 / 16 | 31 / 0 / 3 | 67 / 0 / 7 |
+| rapidocr | turned | 0 | 5 / 0 / 0 | 38 / 0 / 7 | 24 / 0 / 16 | 31 / 0 / 3 | 67 / 0 / 7 |
+| ppocrv6 | alone | 0 | 5 / 0 / 0 | 2 / 0 / 43 | 31 / 2 / 7 | 33 / 0 / 1 | 71 / 0 / 3 |
+| ppocrv6 | turned | 0 | 5 / 0 / 0 | 41 / 2 / 2 | 31 / 2 / 7 | 33 / 0 / 1 | 71 / 0 / 3 |
+| qwen3vl | alone | 0 | 5 / 0 / 0 | 35 / 1 / 9 | 36 / 2 / 2 | 34 / 0 / 0 | 72 / 0 / 2 |
+| qwen3vl | turned | 0 | 5 / 0 / 0 | 42 / 2 / 1 | 36 / 2 / 2 | 34 / 0 / 0 | 72 / 0 / 2 |
+
+Store crops by shape and label:
+
+| reader | runs | pad | wide (157) | tall (41) | expiry (93) | mfg (105) |
+|---|---|---|---:|---:|---:|---:|
+| rapidocr | alone | 0 | 127 / 0 / 30 | 0 / 0 / 41 | 61 / 0 / 32 | 66 / 0 / 39 |
+| rapidocr | turned | 0 | 131 / 0 / 26 | 34 / 0 / 7 | 81 / 0 / 12 | 84 / 0 / 21 |
+| ppocrv6 | alone | 0 | 142 / 2 / 13 | 0 / 0 / 41 | 70 / 0 / 23 | 72 / 2 / 31 |
+| ppocrv6 | turned | 0 | 144 / 2 / 11 | 37 / 2 / 2 | 90 / 0 / 3 | 91 / 4 / 10 |
+| qwen3vl | alone | 0 | 151 / 2 / 4 | 31 / 1 / 9 | 87 / 2 / 4 | 95 / 1 / 9 |
+| qwen3vl | turned | 0 | 151 / 2 / 4 | 38 / 2 / 1 | 91 / 1 / 1 | 98 / 3 / 4 |
+
+v1's expiry crops against the whole photo, pad 0:
+
+| v1 expiries, tag | n | A: whole photo | B: whole photo | ppocrv6/turned, pad 0 | qwen3vl/alone, pad 0 | qwen3vl/turned, pad 0 |
+|---|---:|---:|---:|---:|---:|---:|
+| sideways | 15 | 6 / 4 / 5 | 9 / 0 / 6 | 15 / 0 / 0 | 14 / 1 / 0 | 15 / 0 / 0 |
+| dot-matrix | 20 | 7 / 0 / 13 | 7 / 0 / 13 | 18 / 0 / 2 | 18 / 1 / 1 | 18 / 1 / 1 |
+| small-print | 15 | 14 / 0 / 1 | 14 / 0 / 1 | 15 / 0 / 0 | 15 / 0 / 0 | 15 / 0 / 0 |
+| clean | 31 | 22 / 3 / 6 | 27 / 2 / 2 | 30 / 0 / 1 | 31 / 0 / 0 | 31 / 0 / 0 |
+| **all** | 81 | 49 / 7 / 25 | 57 / 2 / 22 | 78 / 0 / 3 | 78 / 2 / 1 | 79 / 1 / 1 |
+
+Turned reads kept: tall at 90°: 11; tall at 270°: 30; wide at 0°: 322; wide at 180°: 22. Wrong reads, turned: 13 (real-val date '20.3. 20. 3.' for 2021-10-23, real-val date '2021.1.1.10' for 2021-11-10, real-val date '11/04/2021' for 2021-10-11, real-val date '18. 12. 2022' for 2022-12-08, real-val date '20.10.13' for 2021-10-13, real-val date '2023.07.08' for 2023-07-06, real-val date '2022.01.02' for 2022-01-03, real-val date '21/6/21' for 2021-05-21, real-val date '22.12.22' for 2020-12-23, store mfg 'MFG:FE8 2025' for 2025-02, store mfg 'FE8 2025' for 2025-02, store expiry '22:06/2028' for 2028-06-22, store mfg '11/9/22 25' for 2025-03-11).
+
+### What the VLM adds
+
+- **On the store crops it reads the most, untrained:** turned, 189 / 4 / 5
+  against PP-OCRv6's 181 / 4 / 13, the same number wrong; v1's expiries
+  79 / 1 / 1 against 78 / 0 / 3 (baseline B, the whole photo: 57 / 2 /
+  22). Its gain is on dot-matrix (36 / 2 / 2 against 31 / 2 / 7) and the
+  last crops the recognisers leave (clean 72, small-print 34 of 34).
+- **On real-val it reads fewer than PP-OCRv6:** 165 / 9 / 9 against 172 /
+  5 / 6, exact text on 165 crops against 169. Its wrong reads are
+  plausible dates, not misshapen characters: a digit or a month changed
+  (`21.10.13` as `20.10.13`, `11/OCT/2021` as `11/04/2021`, `2023.07.06`
+  as `2023.07.08`), a separator added (`2021.1.1.10`). That is the risk
+  decision 23 named: a language model writes the date it expects.
+- **It reads sideways text as cut:** 31 of the 41 tall crops right without
+  turning, where both recognisers read none; turning adds 7 (38 / 2 / 1,
+  PP-OCRv6 37 / 2 / 2). It kept the 270° read 30 times, the 90° 11.
+- **Its store wrong reads:** 2 are `FEB` read as `FE8`, on the print
+  PP-OCRv6 misread the same way (one crop is the same; PP-OCRv6's other one
+  it read right), then the parser takes `8 2025` as August; one a separator
+  read as a colon (`22:06/2028`, so the parser took the month and year
+  only); one an mfg line read with an extra number. PP-OCRv6's other two
+  wrong store reads (`19022025` for the 18th, `11.2034` for 2024) it read
+  right.
+- **It is slow:** 2.5 s a read on 4 CPUs, two servers of 2 threads; the
+  last column is one crop's own time through a 2-thread server (one read
+  as cut, two turned). PP-OCRv6 alone took 87 to 102 ms a crop on 8 CPUs
+  of `cn1`. Decision 26 keeps the VLM off the phone.
+
 ## Reproduce
 
 The reads stay off git: they name numbered store photos. Copy the run's
@@ -345,6 +438,17 @@ scripts/pull_cluster_results.sh
 
 ```bash
 rsync -a --exclude crops/ bbhpc:bestbefore-data/generated/m3/crop-experiment/20261113-185541-m3-crop-experiment/ data/store/runs/20261113-185541-m3-crop-experiment/
+```
+
+Section 6 (S7b) needs the VLM's run folder too; without it the script
+prints sections 1 to 5:
+
+```bash
+(umask 077; mkdir -p data/store/runs/20261201-021505-m3-crop-vlm-untrained)
+```
+
+```bash
+rsync -a --exclude 'llama-*.log' bbhpc:bestbefore-data/generated/m3/crop-experiment/20261201-021505-m3-crop-vlm-untrained/ data/store/runs/20261201-021505-m3-crop-vlm-untrained/
 ```
 
 ```bash
