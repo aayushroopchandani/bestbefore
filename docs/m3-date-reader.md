@@ -2401,7 +2401,8 @@ cut-off for generated panels (Later); Metal's seconds on an idle laptop
 (S13 times one v2-sized photo first); whether `--image-min-tokens 1024`,
 which llama.cpp suggests for Qwen-VL's grounding, changes any answer (both
 readers here see the same pixels at 64 minimum); the whole suite at
-`26dd923` (its tests pass on the laptop).
+`26dd923` (`tests/test_vlm.py` there on the login node: 54 passed, 1
+skipped).
 
 ### S8. Roles, the strip and the pipeline · laptop
 
