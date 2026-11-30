@@ -469,6 +469,7 @@ def test_a_llama_reply_reads_as_an_hf_answer():
              [('{"', 0.9), ("expiry", 0.99), ('":', 1.0), (' "', 0.98), ("2", 0.97), ("0", 0.96), ("2", 0.95),
               ("7", 0.5), ("-", 0.99), ("0", 0.9), ("3", 0.8), ('",', 0.99), (' "', 0.99), ("mfg", 0.9),
               ('":', 0.99), (" null", 0.7), ("}", 0.99), ("<|im_end|>", 0.99)]]
+    probs.append({"token": "", "logprob": float(np.log(0.3)), "id": 151645})     # b12017 writes the end so
     out = {"content": '{"expiry": "2027-03", "mfg": null}', "completion_probabilities": probs,
            "timings": {"prompt_n": 812, "prompt_ms": 2000.0, "predicted_n": 18, "predicted_ms": 600.0}}
     reply = vlm.llama_reply(out, 2.7)

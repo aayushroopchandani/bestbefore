@@ -851,13 +851,19 @@ class LlamaServer:
         return llama_reply(out, time.perf_counter() - t0)
 
 
+# Qwen's <|endoftext|> and <|im_end|>. llama-server (b12017) writes the turn's
+# end as an empty token with its id (S7b): S7's filter by its text missed it.
+END_IDS = (151643, 151645)
+
+
 def llama_reply(out: dict, seconds: float) -> dict:
     """/completion's reply as answer_with's: the text, each token with its
     probability (logprob without post_sampling_probs, prob with it), the
-    turn's end left out, the parsed answer, and llama.cpp's timings."""
+    turn's end left out (as answer_with leaves it out), the parsed answer,
+    and llama.cpp's timings."""
     tokens = [(p["token"], math.exp(p["logprob"]) if "logprob" in p else p["prob"])
-              for p in out.get("completion_probabilities", [])]
-    tokens = [(t, p) for t, p in tokens if t != "<|im_end|>"]
+              for p in out.get("completion_probabilities", [])
+              if p.get("id") not in END_IDS and p["token"] != "<|im_end|>"]
     text = out["content"]
     parsed = parse_answer(text)
     timings = out.get("timings", {})
