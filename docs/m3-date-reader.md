@@ -21,11 +21,13 @@ campus days, when the cluster is reachable, go to M3, home days to M2c's
 laptop and phone slices. S6 done 2026-11-23 (PP-OCRv6's route is PyTorch,
 all three conditions held, job `74157`; its ONNX path reads S2's crops as
 PaddleOCR did on 96.6%, PaddleX's own processing on 100%: M3's rules kept
-by the owner). S7 done 2026-11-23 but for one job's result (the VLM set,
-23,685 examples, job `74160`; the loop's CPU smoke and its adapter through
-llama.cpp, job `74164`; our GGUF byte-identical to the official one and,
-in bf16, reading 50 of 50 real-val photos as the HF model, job `74163`; the
-untrained validation `74165` to read). Next: S7's validation rows, then S8. M2b is done (2026-11-21): the M2b detector is
+by the owner). S7 done 2026-11-30 (the VLM set, 23,685 examples, job
+`74160`; the loop's CPU smoke and its adapter through llama.cpp, job
+`74164`; our GGUF byte-identical to the official one and, in bf16, reading
+50 of 50 real-val photos as the HF model, job `74163`; the untrained rows,
+job `74165`: expiry right / wrong / none 124 / 9 / 24 on real-val, 10 / 9 /
+11 on store-val, the mfg named as the expiry). Next: S8. M2b is done
+(2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
 one of M2b's outputs says so. The learnings
 guide (`learnings/m3.md`) is written separately, later, as for M2.
@@ -2075,13 +2077,14 @@ milliseconds a crop on the laptop (S10); the whole suite at `c482135`
 `feat: vlm lora training loop`, `feat: vlm scored as gguf through llama.cpp`,
 `docs: m3 plan, S7's gguf check`
 
-**Record (2026-11-23): everything done but the untrained validation**
-(job `74165`, started 22:28 behind the comparison), which finishes after
-the owner left campus and is read on the next campus day. The set is made and checked (job `74160`); the
-training loop's CPU smoke passed and its adapter reached llama.cpp with the
-same answers (job `74164`); our conversion is byte-identical to the
-official GGUF, reads exactly as it on 50 real-val photos, and in bf16
-exactly as the HF model (job `74163`); the laptop read a photo on Metal.
+**Done 2026-11-30** (the work 2026-11-23; the untrained validation, job
+`74165`, ran that night and was read, and the slice finished, on the next
+campus day). The set is made and checked (job `74160`); the training
+loop's CPU smoke passed and its adapter reached llama.cpp with the same
+answers (job `74164`); our conversion is byte-identical to the official
+GGUF, reads exactly as it on 50 real-val photos, and in bf16 exactly as the
+HF model (job `74163`); the untrained rows are below (job `74165`); the
+laptop read photos on Metal.
 
 Departures: `scripts/score_vlm.py` (files compared tensor by tensor,
 readers photo by photo, every validation photo, the laptop's one photo),
@@ -2089,7 +2092,8 @@ which the layout doesn't name; three CPU tasks, `vlm-set`, `vlm-gguf` and
 `vlm-smoke`, plus `vlm-val` for the untrained rows; a CPU smoke of the
 training loop, which the slice didn't ask for, so that a trained adapter,
 not only the untrained model, is shown to reach llama.cpp; and four `fix:`
-commits, each for something a job found (below). `negative-mfg` holds 573
+commits, each for something a job found (below), and a fifth on
+2026-11-30 (`26dd923`, the set's kinds read in parallel). `negative-mfg` holds 573
 examples, not the table's 1,000, and `expdate-real` 1,792, not 1,874.
 
 Before the code:
@@ -2274,10 +2278,67 @@ tokens in 0.6 s); the server's resident memory at most **2.37 GiB** by
 `ps` (Metal's own buffers aren't broken out in its log). It answered
 2022-02-04, right, inside a code fence.
 
-**Untrained, on validation** (job `74165`, `--dependency=afterok:74163`,
-`short`, 24 CPUs, 32 GB, 3 h): our Q8_0 on every real-val and store-val
-photo, field by field and by tag; store answers in an owner-only folder
-under `$CHECKPOINT_DIR/m3/vlm/`. Started 22:28. **Result pending.**
+Again on 2026-11-30 with the largest real-val photo, `img_00500.jpg` (1,932
+prompt tokens: the cap's 1,850 visual tokens, as v2's photos at 1,600 px
+will have), read twice (run `20261130-184502`): **26.0 and 30.8 s** (22.8
+and 25.8 s on the prompt and image, 36 tokens in about 1.1 s). The
+server's physical footprint (`footprint`, which counts its Metal
+allocations but not the mapped model files) peaked at **1.80 GiB**, its
+resident size at 1.57. Both reads answered `22-01-17`, as the cluster's
+Q8_0 did (none: not a date). **These seconds aren't clean:** other
+programs held 9.8 of the laptop's 12 GB of swap at the time. Taken as they
+are, v2's 99 photos would take about 45 minutes a VLM on Metal, against the
+plan's 15 minutes for S13's whole v2 pass (decision 20): S13 should time
+one v2-sized photo on an idle laptop first and budget from that.
+
+**Untrained, on validation: the untrained rows** (job `74165`,
+`--dependency=afterok:74163`, `short`, `cn1`, 24 CPUs, at `3bee8d2`; 22:27
+to 22:54, 26 min 49 s; read on 2026-11-30): our Q8_0 on every real-val and
+store-val photo, greedy, each field scored against its answer
+(`vlm.score_answer`: right needs the day only where the truth prints one);
+store answers in an owner-only folder under `$CHECKPOINT_DIR/m3/vlm/`,
+counts in `results/runs/20261123-222732-m3-vlm-val-untrained`.
+
+| Set | Photos (with an answer) | Expiry right / wrong / none | No expiry in view: null / claimed | Mfg right / wrong / none / claimed | Seconds a photo (mean, max) |
+|---|---:|---:|---:|---:|---:|
+| real-val | 165 (158) | **124 / 9 / 24** | 0 / 1 | 9 / 1 / 4 / 103 | 7.0, 14.5 |
+| store-val | 34 (34) | **10 / 9 / 11** | 3 / 1 | 16 / 5 / 10 / 3 | 12.2, 14.7 |
+| of which v1-val | 29 | 10 / 7 / 8 | 3 / 1 | | |
+| of which v3-val | 5 | 0 / 2 / 3 | | | |
+
+store-val's expiry by tag (right / wrong / none): clean 3 / 3 / 7 (13),
+small print 3 / 3 / 1 (7), sideways 2 / 3 / 2 (7), dot-matrix 2 / 0 / 1 (3);
+`other-face` 4: 3 null, 1 claimed. On v1-val's 25 the bar is A 21 / 2 / 2
+and B 20 / 2 / 3 (M0): **the untrained VLM is far below both, with three
+times their wrong reads.** What it does wrong, photo by photo:
+
+- **It names the manufacture date as the expiry:** 8 of store-val's 9 wrong
+  reads (from 6 pack designs, one of them 4 times; the 9th a date the photo
+  doesn't hold), and 2 more answers that would be wrong had they been
+  written as dates. The derived photo got its mfg date as the expiry: no
+  shelf life worked out. "What we expect" foresaw this ("calls an mfg the
+  expiry").
+- **It copies the print instead of writing YYYY-MM-DD:** 10 of store-val's
+  11 nones and 23 of real-val's 24 hold a date as printed (`03-03-2027`,
+  `04/02/2029`, `10/2027`, `21.06.25`, `23 JUL 21`), which the parser
+  rightly counts as no date (decision 18's rule; the prompt asks for
+  YYYY-MM-DD). Read against the truth by eye, 8 of store-val's 10 and 21 of
+  real-val's 23 are the expiry's digits, the rest the mfg's. Every one of the
+  199 answers came inside a code fence; the smoke's 6 steps had already
+  taught plain JSON.
+- **It copies the expiry into `mfg`** on 103 of real-val's photos with no
+  mfg beside a prod mark, and **invents a date on `other-face` photos**:
+  `2024-04-01` as the mfg on 3 of the 4 (on one of them an expiry,
+  2025-04-01, too).
+- **Its real-val misreads are small:** of the 9 wrong, 5 have the right
+  month and a wrong day, 1 a wrong year (2024 for 2021), 3 another date.
+- **Its confidence separates:** the expiry's least-sure digit (decision 15)
+  has a median of 1.00 on the 134 right reads with a confidence and 0.76 on
+  the 18 wrong ones (as low as 0.18), so R4 has something to work with.
+- llama-server's resident memory reached 13.4 GiB on real-val and 10.4 on
+  store-val by `ps` (10.6 to 12.2 in the comparison): the 32 GB asked is
+  enough. Prompts held 370 to 1,932 tokens (store-val's 1,482 at least),
+  the cap's 1,850 visual tokens included.
 
 Found on the way, each fixed in its own commit:
 
@@ -2296,25 +2357,51 @@ Found on the way, each fixed in its own commit:
   `chat_template.json` and `generation_config.json` at 664 into the
   smoke's owner-only folder (inside 700 folders, so never reachable; set to
   600 at once). `copyfile` now (`8bb328b`).
+- **One process reading the set's record heads reads the whole file**
+  (2026-11-30): `vlm.kinds()`, which the loop calls first to list the
+  store's records for their repeats, touches one 4 KiB page a record, yet
+  on the login node it read 2.46 GB of the 3.16 GB `data.mdb` after 18
+  minutes, at about 2 MB/s (`/proc/<pid>/io`), and took about 24 minutes in
+  all: Lustre fetches far more than a page for each fault, even with
+  LMDB's readahead off. The GPU run would have paid that before its first
+  step. `vlm.kinds()` now reads ranges in a worker pool, as
+  `make_vlm_set.py --check` does, and opens nothing in the main process
+  (`26dd923`); on a node it also leaves the set in the file cache for
+  training. Timed in a one-off job (`74532`, `cn3`, 8 CPUs, at `26dd923`;
+  a 24-CPU one, `74531`, couldn't start: `cn1` to `cn3` had 3 to 8 idle
+  CPUs that day and `cn4` was `inval`): **23.8 s with 8 workers**, 0.5 s
+  again once cached, the kinds counted exactly as the manifest
+  (320, 1,792, 5,000, 15,000, 1,000, 573). The Lustre servers may still
+  have held the file from the login node's read 20 minutes before.
 - On the laptop a backward pass of the tiny test model spends 3.6 of 3.7 s
   in one matrix multiply (arm64; its 151,936-word head), so its test runs 4
   steps, not 8.
 
 Tests: `tests/test_vlm.py`, 55 (the set's answers, panels and regions;
 lenient answers; the loss mask, batching and LoRA's reach on a tiny random
-Qwen3-VL; the reply from llama-server; the probe's LMDB). The whole suite
-on the login node at `e937f32`, niced: **1,209 passed, 18 skipped** in 6 min
-16 s (the store-label test skips there: it needs the photos' names).
+Qwen3-VL; the reply from llama-server; the probe's LMDB; the parallel
+kinds). The whole suite on the login node at `e937f32`, niced: **1,209
+passed, 18 skipped** in 6 min 16 s (the store-label test skips there: it
+needs the photos' names); again on 2026-11-30 at `e7d7ba2` (S7's fixes and
+M2c's commits since): **1,239 passed, 24 skipped** in 9 min 5 s, beside the
+slow read above. The fifth fix's tests pass on the laptop.
+
+**The set's store examples by eye** (2026-11-30): a sheet of 4 numbered
+store photos in their 4 turns, drawn from the cluster's set into owner-only
+folders on both machines (`data/store/vlm-sheets/` on the laptop). Each
+turn is a quarter of the last at a model size (1184×1600, 1600×896 and
+their turns), and every answer is the pack's own print: a DD-MM-YYYY pair,
+an MM/YYYY–MM/YYYY range, a dot-matrix pair and a small-print month-and-year
+pair.
 
 **Not checked:** the loop on the GPU (bf16, micro-batches of 4, its memory
 and speed, the 20% validations in full): S9's chain runs it first; the
 keyword rule against ExpDate's own marks (S13, on test); S5's visibility
-cut-off for generated panels; the set's store examples by eye (the
-export's turned copies are M2b's, checked then); Metal's memory beyond
-the server's resident size; whether `--image-min-tokens 1024`, which
-llama.cpp suggests for Qwen-VL's grounding, changes any answer (both
-readers here see the same pixels at 64 minimum); the whole suite at the
-fix commits (their tests pass on the laptop).
+cut-off for generated panels (Later); Metal's seconds on an idle laptop
+(S13 times one v2-sized photo first); whether `--image-min-tokens 1024`,
+which llama.cpp suggests for Qwen-VL's grounding, changes any answer (both
+readers here see the same pixels at 64 minimum); the whole suite at
+`26dd923` (its tests pass on the laptop).
 
 ### S8. Roles, the strip and the pipeline · laptop
 
@@ -2510,11 +2597,18 @@ results/           m3_reader.md (committed; runs/ is not)
   v2 split by design seen or unseen.
 - **The queue and the 5-job cap.** S1's rule leaves a slot for CPU jobs,
   which are short.
-- **Laptop heat.** Only v2's 15-minute pass runs there.
+- **Laptop heat.** Only v2's 15-minute pass runs there. S7 measured the
+  VLM on Metal at 26 to 31 s for a v2-sized photo with the laptop swapping:
+  the VLM's two v2 passes alone could take an hour and a half there. S13
+  times one photo on an idle laptop first.
 - **One VLM seed.** Its spread is unknown; said beside every VLM number.
 
 ## Later
 
+- **S5's visibility cut-off for the VLM's generated panels**: S7 cut
+  panels round gen-v2 blocks without it; a panel whose dates' crops fall
+  under `m3.VISIBLE_MIN` (0.17% of gen's crops) teaches the VLM to answer
+  dates it can't see.
 - **A date grammar in decoding**: beam search over CTC's outputs kept to
   date-shaped strings, if wrong reads are mostly impossible dates.
 - **Distillation**: the fine-tuned VLM labels unlabelled store photos
