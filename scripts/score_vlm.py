@@ -3,7 +3,8 @@ the HF model (docs/m3-date-reader.md, "Qwen3-VL-2B", decisions 16 and 23).
 
     python scripts/score_vlm.py tensors --pair model=OURS.gguf,OFFICIAL.gguf     # two files, tensor by tensor
     python scripts/score_vlm.py compare --photos 50 --hf DIR --gguf ours=MODEL,MMPROJ --gguf official=MODEL,MMPROJ
-    python scripts/score_vlm.py val --gguf untrained=MODEL,MMPROJ         # every real-val and store-val photo
+    python scripts/score_vlm.py val --gguf untrained=MODEL,MMPROJ [--grammar]    # every real-val and store-val photo
+    python scripts/score_vlm.py grammar-diff --free RUN --grammar RUN     # what the grammar changed (decision 25)
     python scripts/score_vlm.py one --gguf ours=MODEL,MMPROJ --gpu-layers 99 --bin DIR   # the laptop (Metal)
   the crop arm (S7b):
     python scripts/score_vlm.py crop-speed --gguf untrained=MODEL,MMPROJ --layout 1x8 --layout 2x4
@@ -156,13 +157,13 @@ def read_hf(model_dir: Path, photos: list[vlm.ValPhoto], threads: int) -> tuple[
 
 
 def read_gguf(name: str, files: tuple[Path, Path], photos: list[vlm.ValPhoto], threads: int, logs: Path,
-              binary: Path | None = None, gpu_layers: int = 0) -> tuple[list[dict], dict]:
+              binary: Path | None = None, gpu_layers: int = 0, grammar: str | None = None) -> tuple[list[dict], dict]:
     rows = []
     with vlm.LlamaServer(*files, threads=threads, log=logs / f"llama-{name}.log", binary=binary,
                          gpu_layers=gpu_layers) as server:
         peak = RssWatch(server.proc.pid)
         for k, photo in enumerate(photos):
-            rows.append(server.ask(png(vlm.load_photo(photo.image))))
+            rows.append(server.ask(png(vlm.load_photo(photo.image)), grammar=grammar))
             print(f"{name} {k + 1}/{len(photos)} {rows[-1]['seconds']:.1f} s {rows[-1]['text']!r}", flush=True)
         info = {"load_seconds": server.load_seconds, "threads": threads, "gpu_layers": gpu_layers,
                 "files": [str(f) for f in files], "peak_rss_gib": peak.stop()}
@@ -257,18 +258,22 @@ def compare_cmd(args) -> None:
 
 
 def val_cmd(args) -> None:
+    """Every validation photo, free or, with --grammar, held to
+    vlm.ANSWER_GRAMMAR (decision 25: the arm's scored row)."""
     os.umask(0o077)                 # store-val's answers: owner-only
     os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
     (name, files), = readers(args.gguf).items()
-    record = runs.start_run(f"m3-vlm-val-{name}", {"gguf": [str(f) for f in files], "threads": args.threads,
-                                                   "prompt": vlm.LLAMA_PROMPT,
-                                                   "code_sha256": runs.code_sha256(vlm, parse, sys.modules[__name__])})
+    grammar = vlm.ANSWER_GRAMMAR if args.grammar else None
+    record = runs.start_run(f"m3-vlm-val-{name}" + ("-grammar" if grammar else ""),
+                            {"gguf": [str(f) for f in files], "threads": args.threads, "prompt": vlm.LLAMA_PROMPT,
+                             "grammar": grammar,
+                             "code_sha256": runs.code_sha256(vlm, parse, sys.modules[__name__])})
     private = checkpoint_dir() / "m3" / "vlm" / record.name
     private.mkdir(parents=True)
     out = {}
     for set_name in vlm.VAL_SETS:
         photos = vlm.val_photos(set_name)
-        rows, info = read_gguf(name, files, photos, args.threads, private)
+        rows, info = read_gguf(name, files, photos, args.threads, private, grammar=grammar)
         out[set_name] = {**summary(rows, photos), "server": info,
                          "by_tag": by_tag(rows, photos) if set_name == "store-val" else None}
         runs.write_json(private / f"{set_name}.json", [{"key": p.key, "truth": None if p.answer is None else p.answer.as_dict(),
@@ -637,6 +642,46 @@ def crops_compare_cmd(args) -> None:
 
 
 
+def grammar_diff_cmd(args) -> None:
+    """Decision 25's check: the photo arm's free answers (S7's run) against
+    its constrained ones, photo by photo. Each field's score before and
+    after (none -> right, none -> wrong, ...); every photo whose answer
+    changed, both texts, into an owner-only file beside the constrained
+    answers; counts into the constrained run's record."""
+    os.umask(0o077)
+    free_run, held_run = runs.read_json(Path(args.free) / "run.json"), runs.read_json(Path(args.grammar) / "run.json")
+    free_dir, held_dir = Path(free_run["answers"]), Path(held_run["answers"])
+    out, changed = {}, {}
+    for set_name in vlm.VAL_SETS:
+        free = {r["key"]: r for r in json.loads((free_dir / f"{set_name}.json").read_text())}
+        held = {r["key"]: r for r in json.loads((held_dir / f"{set_name}.json").read_text())}
+        if set(free) != set(held):
+            sys.exit(f"{set_name}: the two runs read other photos")
+        moves: dict[str, Counter] = {f: Counter() for f in vlm.FIELDS}
+        rows = []
+        for key, a in free.items():
+            b = held[key]
+            truth = None if a["truth"] is None else vlm.Answer(*(vlm.to_expiry(a["truth"][f]) for f in vlm.FIELDS))
+            sa, sb = vlm.score_answer(truth, a["answer"]), vlm.score_answer(truth, b["answer"])
+            for f in sa:
+                moves[f][f"{sa[f]} -> {sb[f]}"] += 1
+            if a["answer"] != b["answer"]:
+                rows.append({"key": key, "truth": a["truth"], "tag": a["tags"].get("tag"), "free": a["text"],
+                             "constrained": b["text"], "free_scores": sa, "constrained_scores": sb,
+                             "constrained_confidence": b["confidence"]})
+        out[set_name] = {f: dict(sorted(c.items())) for f, c in moves.items()}
+        out[set_name]["answers_changed"] = len(rows)
+        changed[set_name] = rows
+        print(f"{set_name}: {len(rows)} answers changed; expiry {out[set_name]['expiry']}", flush=True)
+        for r in rows:
+            print(f"  {r['key']} ({r['tag']}): truth {r['truth']}; free {r['free']!r} {r['free_scores']}; "
+                  f"constrained {r['constrained']!r} {r['constrained_scores']}, confidence "
+                  f"{r['constrained_confidence']}", flush=True)
+    runs.write_json(held_dir / "grammar-diff.json", changed)
+    runs.update_run(Path(args.grammar), grammar_diff={"free_run": Path(args.free).name, **out})
+    print(f"changed answers in {held_dir / 'grammar-diff.json'}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -649,6 +694,7 @@ def main() -> None:
         p.add_argument("--gguf", action="append", default=[], help="NAME=MODEL,MMPROJ")
         p.add_argument("--threads", type=int, default=None if name in ("crops", "s2") else threads,
                        help="threads a server (crops, s2: the job's CPUs over --servers)")
+    sub.choices["val"].add_argument("--grammar", action="store_true", help="answers held to vlm.ANSWER_GRAMMAR")
     sp = sub.choices["crop-speed"]
     sp.add_argument("--reads", type=int, default=100)
     sp.add_argument("--layout", action="append", required=True, help="SERVERSxTHREADS, e.g. 2x4")
@@ -664,6 +710,9 @@ def main() -> None:
     cc.add_argument("--crops", type=int, default=20)
     cc.add_argument("--hf", type=Path, required=True, help="an HF model folder, read in float32 on the CPU")
     cc.add_argument("--name", default="m3-vlm-crop-smoke-gguf")
+    gd = sub.add_parser("grammar-diff")
+    gd.add_argument("--free", required=True, help="the free answers' run record (S7's vlm-val)")
+    gd.add_argument("--grammar", required=True, help="the constrained answers' run record")
     rp = sub.add_parser("crops-report")
     rp.add_argument("runs", nargs="+")
     rp.add_argument("--out", help="write the merged tallies here (JSON)")
@@ -679,7 +728,7 @@ def main() -> None:
     args = parser.parse_args()
     {"tensors": tensors_cmd, "compare": compare_cmd, "val": val_cmd, "one": one_cmd, "crop-speed": crop_speed_cmd,
      "crops": crops_cmd, "s2": s2_cmd, "crops-compare": crops_compare_cmd,
-     "crops-report": crops_report_cmd}[args.command](args)
+     "crops-report": crops_report_cmd, "grammar-diff": grammar_diff_cmd}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@ the images it sees, and the examples of its training set.
 Two arms, one base model (decision 23). The photo arm takes a whole photo,
 or for a generated photo a panel round one generated block, and answers
 `{"expiry": ..., "mfg": ...}` in JSON, each a date as YYYY-MM-DD, YYYY-MM
-when no day is printed, or null. No detector, no parser, no rules: that is
+when no day is printed, or null; scored, its answers are held to a grammar
+(ANSWER_GRAMMAR, decision 25). No detector, no parser, no rules: that is
 what it is there to test. The crop arm transcribes a crop as the CTC
 readers read it (CROP_PROMPT): the text as printed, which the frozen parser
 then judges, read both ways (decision 14).
@@ -59,6 +60,16 @@ FIELDS = ("expiry", "mfg")
 # The crop arm's prompt (decision 23): a transcription, not a date, so the
 # parser after it is the CTC readers' own.
 CROP_PROMPT = "Write the text in this image exactly as printed. Answer with the text only."
+
+# Decision 25: the photo arm's scored answers, held to the training target's
+# own form (Answer.json): llama-server takes it with each request (GBNF).
+# A day the month lacks ('2027-02-30') still gets through and parses to none.
+ANSWER_GRAMMAR = r'''root  ::= "{\"expiry\": " value ", \"mfg\": " value "}"
+value ::= "null" | "\"" date "\""
+date  ::= "20" [0-9] [0-9] "-" month ("-" day)?
+month ::= "0" [1-9] | "1" [0-2]
+day   ::= "0" [1-9] | [12] [0-9] | "3" [01]
+'''
 
 
 @dataclass(frozen=True)
@@ -951,10 +962,12 @@ class LlamaServer:
             self.proc.kill()
         self._log.close()
 
-    def complete(self, image: bytes, prompt: str, max_new_tokens: int) -> tuple[dict, float]:
+    def complete(self, image: bytes, prompt: str, max_new_tokens: int,
+                 grammar: str | None = None) -> tuple[dict, float]:
         """/completion's reply to one image (its PNG or JPEG bytes) and a
-        llama_prompt, greedy, and the seconds it took; each token's
-        probability the raw logits' softmax (post_sampling_probs off)."""
+        llama_prompt, greedy, and the seconds it took. `grammar` (GBNF)
+        holds the answer to its form; the probabilities stay the raw
+        logits' softmax (post_sampling_probs off), as decision 15 asks."""
         import base64
         import time
         import urllib.request
@@ -962,6 +975,8 @@ class LlamaServer:
                            "multimodal_data": [base64.b64encode(image).decode()]},
                 "n_predict": max_new_tokens, "temperature": 0, "top_k": 1, "repeat_penalty": 1.0, "seed": 0,
                 "n_probs": 1, "post_sampling_probs": False, "cache_prompt": False}
+        if grammar is not None:
+            body["grammar"] = grammar
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/completion", json.dumps(body).encode(),
                                      {"Content-Type": "application/json"})
         t0 = time.perf_counter()
@@ -969,14 +984,16 @@ class LlamaServer:
             out = json.loads(r.read())
         return out, time.perf_counter() - t0
 
-    def ask(self, image: bytes, max_new_tokens: int = MAX_NEW_TOKENS) -> dict:
+    def ask(self, image: bytes, max_new_tokens: int = MAX_NEW_TOKENS, grammar: str | None = None) -> dict:
         """The photo arm's answer to one image, as answer_with gives the HF
-        model's, with llama.cpp's own timings."""
-        return llama_reply(*self.complete(image, LLAMA_PROMPT, max_new_tokens))
+        model's, with llama.cpp's own timings; free, or held to `grammar`
+        (ANSWER_GRAMMAR, decision 25)."""
+        return llama_reply(*self.complete(image, LLAMA_PROMPT, max_new_tokens, grammar))
 
     def transcribe(self, image: bytes, max_new_tokens: int = CROP_MAX_NEW_TOKENS) -> dict:
         """The crop arm's read of one crop at its model size (PNG), as
-        transcribe_with gives the HF model's."""
+        transcribe_with gives the HF model's, free (decision 25: a
+        transcription has no fixed form)."""
         return crop_reply(*self.complete(image, LLAMA_CROP_PROMPT, max_new_tokens))
 
 

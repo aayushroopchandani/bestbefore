@@ -672,3 +672,188 @@ def test_reads_spread_over_servers_come_back_in_order(load_script):
     assert [(r["crop"], r["k"]) for r in reads] == [(k, q) for k, q, _ in vlm.turned_views(views)]
     assert all(s.reads > 0 for s in servers.servers) and sum(s.reads for s in servers.servers) == 14
 
+
+# --- The photo arm's grammar (S7b, decision 25) ------------------------------------------------------
+# A reader for the GBNF subset vlm.ANSWER_GRAMMAR uses (literals, character
+# classes, rule names, groups, alternatives, ?), so the tests hold the
+# grammar's own text: as a regular expression to match with, and as a
+# random generator of the strings it allows.
+
+_GBNF_TOKEN = __import__("re").compile(r'\s*("(?:\\.|[^"\\])*"|\[[^\]]*\]|[A-Za-z][A-Za-z0-9-]*|::=|[()|?])')
+
+
+def _gbnf(text):
+    rules = {}
+    for line in text.strip().splitlines():
+        name, body = line.split("::=", 1)
+        tokens, pos = [], 0
+        while pos < len(body.rstrip()):
+            m = _GBNF_TOKEN.match(body, pos)
+            assert m, f"can't read {body[pos:]!r}"
+            tokens.append(m.group(1))
+            pos = m.end()
+        rules[name.strip()] = tokens
+    return rules
+
+
+def _alt(tokens, i):
+    """tokens[i:] as ("alt", [seq, ...]) up to a ')' or the end."""
+    seqs, seq = [], []
+    while i < len(tokens) and tokens[i] != ")":
+        t = tokens[i]
+        if t == "|":
+            seqs.append(seq)
+            seq, i = [], i + 1
+            continue
+        if t == "(":
+            item, i = _alt(tokens, i + 1)
+            i += 1                                          # the ')'
+        else:
+            item, i = (("lit", __import__("json").loads(t)) if t.startswith('"') else
+                       ("class", t) if t.startswith("[") else ("ref", t)), i + 1
+        if i < len(tokens) and tokens[i] == "?":
+            item, i = ("opt", item), i + 1
+        seq.append(item)
+    seqs.append(seq)
+    return ("alt", seqs), i
+
+
+def _ast(rules, name="root"):
+    return _alt(rules[name], 0)[0]
+
+
+def _regex(rules, node):
+    import re
+    kind = node[0]
+    if kind == "alt":
+        return "(?:" + "|".join("".join(_regex(rules, x) for x in seq) for seq in node[1]) + ")"
+    if kind == "lit":
+        return re.escape(node[1])
+    if kind == "class":
+        return node[1]
+    if kind == "ref":
+        return _regex(rules, _ast(rules, node[1]))
+    return "(?:" + _regex(rules, node[1]) + ")?"
+
+
+def _sample(rules, node, rng):
+    kind = node[0]
+    if kind == "alt":
+        seq = node[1][rng.integers(len(node[1]))]
+        return "".join(_sample(rules, x, rng) for x in seq)
+    if kind == "lit":
+        return node[1]
+    if kind == "class":
+        inside, chars = node[1][1:-1], []
+        k = 0
+        while k < len(inside):
+            if k + 2 < len(inside) and inside[k + 1] == "-":
+                chars += [chr(c) for c in range(ord(inside[k]), ord(inside[k + 2]) + 1)]
+                k += 3
+            else:
+                chars.append(inside[k])
+                k += 1
+        return chars[rng.integers(len(chars))]
+    if kind == "ref":
+        return _sample(rules, _ast(rules, node[1]), rng)
+    return _sample(rules, node[1], rng) if rng.random() < 0.5 else ""
+
+
+@pytest.fixture(scope="module")
+def grammar():
+    import re
+    rules = _gbnf(vlm.ANSWER_GRAMMAR)
+    return rules, re.compile(_regex(rules, _ast(rules)))
+
+
+def test_the_grammar_takes_the_training_targets_own_form(grammar):
+    _, pattern = grammar
+    rng = np.random.default_rng(0)
+    values = [None, Expiry(2000, 1), Expiry(2099, 12, 31), Expiry(2027, 2, 28), Expiry(2024, 2, 29)]
+    values += [Expiry(int(rng.integers(2000, 2100)), int(rng.integers(1, 13)),
+                      None if rng.random() < 0.4 else int(rng.integers(1, 29))) for _ in range(300)]
+    for expiry in values:
+        for mfg in (None, values[int(rng.integers(len(values)))]):
+            assert pattern.fullmatch(vlm.Answer(expiry, mfg).json())
+
+
+@pytest.mark.parametrize("text", [
+    '```json\n{"expiry": "2027-03-01", "mfg": null}\n```',     # a fenced answer: what S7's untrained model wrote
+    '{"expiry": "03-03-2027", "mfg": null}',                   # a date as printed
+    '{"expiry": "04/02/2029", "mfg": null}',
+    '{"expiry": "2027-03/2028-03", "mfg": null}',              # a range
+    '{"expiry": "2027-03", "mfg": "2025-03"} ',                # anything after the answer
+    '{"expiry": null}',                                        # a field left out
+    '{"mfg": null, "expiry": null}',                           # another order
+    '{"expiry":"2027-03", "mfg": null}',                       # other spacing
+    "{'expiry': '2027-03', 'mfg': None}",
+    '{"expiry": "1999-03", "mfg": null}',                      # outside 2000-2099
+    '{"expiry": "2027-13", "mfg": null}', '{"expiry": "2027-00", "mfg": null}',
+    '{"expiry": "2027-03-32", "mfg": null}', '{"expiry": "2027-3-1", "mfg": null}',
+    '{"expiry": "", "mfg": null}', '{"expiry": "none", "mfg": null}',
+])
+def test_the_grammar_takes_nothing_else(grammar, text):
+    assert not grammar[1].fullmatch(text)
+
+
+def test_a_constrained_answer_always_parses(grammar):
+    """Every string the grammar allows is JSON with both fields; each is a
+    date or null, written back exactly, except a day its month lacks
+    ('2027-02-30'), which parses to none (decision 25)."""
+    rules, pattern = grammar
+    rng = np.random.default_rng(1)
+    impossible = 0
+    for _ in range(3000):
+        text = _sample(rules, _ast(rules), rng)
+        assert pattern.fullmatch(text)
+        parsed = vlm.parse_answer(text)
+        assert not {"no json", "bad json"} & set(parsed.problems)
+        written = __import__("json").loads(text)
+        for f in vlm.FIELDS:
+            got = getattr(parsed.answer, f)
+            if got is not None:
+                assert str(got) == written[f]
+            elif written[f] is not None:
+                impossible += 1
+                assert f"bad {f}" in parsed.problems and vlm.to_expiry(written[f]) is None
+    assert impossible > 0            # the generator does reach days a month lacks
+
+
+def test_a_grammar_goes_with_the_request_only_when_asked():
+    sent = []
+
+    class Server(vlm.LlamaServer):
+        def complete(self, image, prompt, max_new_tokens, grammar=None):
+            sent.append((prompt, grammar))
+            return {"content": '{"expiry": null, "mfg": null}', "completion_probabilities": []}, 0.1
+
+    server = Server.__new__(Server)
+    server.ask(b"png")
+    server.ask(b"png", grammar=vlm.ANSWER_GRAMMAR)
+    server.transcribe(b"png")
+    assert sent == [(vlm.LLAMA_PROMPT, None), (vlm.LLAMA_PROMPT, vlm.ANSWER_GRAMMAR), (vlm.LLAMA_CROP_PROMPT, None)]
+
+
+def test_what_the_grammar_changed_is_listed_photo_by_photo(tmp_path, load_script, monkeypatch):
+    from bestbefore import runs
+    score_vlm = load_script("score_vlm")
+    monkeypatch.setattr(vlm, "VAL_SETS", ("real-val",))
+    truth = {"expiry": "2027-03-01", "mfg": None}
+    free = [{"key": "a", "truth": truth, "tags": {}, "text": "```03-03-2027```", "confidence": None,
+             "answer": {"expiry": None, "mfg": None}},
+            {"key": "b", "truth": truth, "tags": {}, "text": "x", "confidence": 0.9,
+             "answer": {"expiry": "2027-03-01", "mfg": None}}]
+    held = [{**free[0], "text": '{"expiry": "2027-03-03", "mfg": null}', "confidence": 0.2,
+             "answer": {"expiry": "2027-03-03", "mfg": None}}, free[1]]
+    for name, rows in (("free", free), ("held", held)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "real-val.json").write_text(__import__("json").dumps(rows))
+        (tmp_path / f"{name}-run").mkdir()
+        runs.write_json(tmp_path / f"{name}-run" / "run.json", {"answers": str(tmp_path / name)})
+    args = type("A", (), {"free": str(tmp_path / "free-run"), "grammar": str(tmp_path / "held-run")})
+    score_vlm.grammar_diff_cmd(args)
+    record = runs.read_json(tmp_path / "held-run" / "run.json")
+    assert record["grammar_diff"]["real-val"]["expiry"] == {"none -> wrong": 1, "right -> right": 1}
+    assert record["grammar_diff"]["real-val"]["answers_changed"] == 1
+    listed = runs.read_json(tmp_path / "held" / "grammar-diff.json")
+    assert [r["key"] for r in listed["real-val"]] == ["a"]

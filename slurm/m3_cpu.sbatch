@@ -73,9 +73,11 @@
 #         merged, converted, its files against the untrained ones, and the merged
 #         model against its GGUF on 4 real-val photos: a trained adapter takes
 #         the same path to llama.cpp. Needs the VLM set; owner-only (store photos).
-#   vlm-val
+#   vlm-val [grammar]
 #         S7: the untrained model as our Q8_0 GGUF on every real-val and
 #         store-val photo (scripts/score_vlm.py val); store answers owner-only.
+#         `vlm-val grammar` (S7b, decision 25): the same, each answer held to
+#         vlm.ANSWER_GRAMMAR, the photo arm's scored row.
 #   vlm-crop-smoke
 #         S7b, first: the crop arm's seconds a read, 100 reads of real-val's
 #         crops (50 crops, both turns) through the untrained Q8_0, one server
@@ -269,7 +271,9 @@ vlm-val)
     umask 077                   # store-val's answers
     export OMP_WAIT_POLICY=PASSIVE
     OUT=$($MAIN -c 'from bestbefore.config import checkpoint_dir; print(checkpoint_dir() / "m3" / "vlm-gguf")')/untrained
-    $MAIN scripts/score_vlm.py val --gguf untrained="$OUT/model-q8_0.gguf,$OUT/mmproj-f16.gguf"
+    GRAMMAR=()
+    [ "${2:-}" != grammar ] || GRAMMAR=(--grammar)
+    $MAIN scripts/score_vlm.py val --gguf untrained="$OUT/model-q8_0.gguf,$OUT/mmproj-f16.gguf" "${GRAMMAR[@]}"
     ;;
 vlm-crop-smoke)
     umask 077                   # the stream draws store crops; the adapter has seen them
