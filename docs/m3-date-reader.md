@@ -29,7 +29,11 @@ job `74165`: expiry right / wrong / none 124 / 9 / 24 on real-val, 10 / 9 /
 11 on store-val, the mfg named as the expiry). **Changed 2026-11-30**,
 agreed with the owner after S7: the VLM gains a crop arm beside its photo
 arm, and the photo arm's answers a grammar (decisions 23 to 26, slice
-S7b). Next: S7b, then S8. M2b is done
+S7b). S7b done 2026-12-01 (the crop arm's code and its untrained rows:
+S2's store crops 189 / 4 / 5, the most of the three readers, real-val's
+165 / 9 / 9; the photo arm held to the grammar names an expiry on every
+photo that has one, right or wrong: real-val 140 / 17 / 0, store-val
+13 / 17 / 0; jobs `74537` to `74541`). Next: S8. M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
 one of M2b's outputs says so. The learnings
@@ -2701,6 +2705,330 @@ open to others.
 grammar` (this plan, first), `feat: the vlm's crop arm: examples, loop and
 scoring`, `feat: the photo arm's answers held to a grammar`, `docs: m3
 plan, S7b's untrained rows`
+
+**Done 2026-12-01** (one campus night, 2026-11-30 into 12-01). The crop
+arm's code and the grammar are in (`d89d97e`, `c1e07a2`, `b0fbc37`); the
+crop smoke passed (job `74537`). Untrained, the crop arm reads S2's store
+crops best of the three readers (189 / 4 / 5, PP-OCRv6 small 181 / 4 /
+13), real-val's less well (165 / 9 / 9 against 172 / 5 / 6), and fails at
+length on synthetic dot-matrix and nozzle rows. Held to the grammar, the
+photo arm names an expiry on every photo that has one, right or wrong:
+real-val 124 / 9 / 24 → 140 / 17 / 0, store-val 10 / 9 / 11 → 13 / 17 / 0. Every part of the
+check passed as written.
+
+Departures:
+
+- **A fifth commit, `fix:`** (`d89d97e`, before the two features):
+  llama-server b12017 writes the turn's end, `<|im_end|>`, as an empty
+  token with its id (151645), so S7's filter by the token's text never
+  removed it from a reply's tokens. Harmless for S7's photo arm (its
+  confidence reads the expiry value's tokens only; no S7 number changes),
+  but a crop read's least sure token would have counted the end of its
+  turn. Filtered by id now (`vlm.END_IDS`, Qwen's `<|endoftext|>` and
+  `<|im_end|>`), as the HF reader already left it out.
+- **`m3.py` gains `BUDGET["vlm-crop"]`, `VLM_EVALS` and `VLM_ARMS` now**, as
+  the decision rules list them; S9 named them, but S7b's loop reads the first
+  two. R3's eligibility (decision 26) stays S9's.
+- **`data.Stream._sample` is public, `sample`**: the crop arm trains on that
+  very draw and cut, one crop at a time (`train_vlm.Crops`); the CTC stream
+  is unchanged.
+- **The suites' tallies are `crop_scores.suite_row`, `suite_tally` and
+  `merge_tallies`** (the plan named `crop_scores` without the functions), so
+  S10's `score_reader.py` scores the CTC readers with the same counts.
+  `crop_scores.score_rows` takes the readers, modes and pads it scores (S2's
+  by default), so S2's own tables don't move.
+- **`score_vlm.py` gains six commands:** `crop-speed`, `crops` (a suite, or
+  the K-th of N runs of one), `s2`, `crops-compare`, `crops-report` (parts
+  merged) and `grammar-diff`; `m3_cpu.sbatch` the tasks `vlm-crop-smoke`,
+  `vlm-s2 SERVERS`, `vlm-crops SERVERS SUITE[:K/N] ...` and `vlm-val grammar`.
+- **The timing ran on 8 CPUs only.** `short` had 3, 4 and 8 idle CPUs on
+  `cn1` to `cn3` (`cn4` `inval`), as on 2026-11-30, so a 24-CPU job would
+  have waited; every S7b job asked for 8 CPUs, the grammar pass 4.
+- **`experiments/m3-crop-reading/summarise.py` gains section 6** (the VLM on
+  S2's crops, beside the two recognisers), and its README the section;
+  committed apart from the plan's record (`docs:`), a commit the slice
+  didn't list.
+
+Before the code:
+
+- **The state:** the laptop at `56e3137` (the plan), pushed, the owner's
+  M2c work uncommitted and left alone; the cluster's checkout clean at
+  `ddf3f05` (S7's last commit). `squeue --me`: only `73946` and `73947`,
+  held; `short`: `cn1` 3 idle CPUs, `cn2` 4, `cn3` 8, `cn4` `inval`. Pulled
+  `b0fbc37` with none of our jobs running; no pull after.
+- **The laptop's path check** (seconds, Metal, then deleted): 6 reads of 3
+  real-val crops through llama-server and 3 crops scored, all 3 exact. Two
+  servers side by side on Metal ran out of the GPU's memory
+  (`kIOGPUCommandBufferCallbackErrorOutOfMemory`, HTTP 500): the laptop
+  reads with one server.
+- **llama.cpp takes the grammar:** a real-val crop with the photo prompt,
+  free, came fenced in its printed form (`21-05-26`, none), and held to the
+  grammar as `{"expiry": "2021-05-26", "mfg": "2021-05-26"}`.
+
+What the code does (`reader/vlm.py`, `scripts/train_vlm.py`,
+`scripts/score_vlm.py`):
+
+- **A crop's inputs:** its view (`data.plain_view`, or `augmented_view` in
+  training) at its model size (`vlm.crop_image`: a box at most 64 px across
+  is enlarged to the processor's floor, 64 to 120 visual tokens; real-val's
+  crops made 92 to 116 prompt tokens with the prompt), `CROP_PROMPT`, its
+  text as printed and `<|im_end|>` the only labelled tokens.
+- **The loop** (`train_vlm.py train --task crops`): the photo arm's loop and
+  recipe (a `Task` holds what differs); `Crops` draws with
+  `data.Stream.sample`, seeded by (seed, worker) as the CTC stream, so for
+  one seed it draws that stream's records in its order (a test) and cuts the
+  same views; `m3.BUDGET["vlm-crop"]` = 100,000 crops, micro-batches of 16,
+  no accumulation: 6,250 steps. Every 20% the adapter is saved and
+  real-val's and synth-val-v2's crops (187 and 2,400) are read both ways by
+  `vlm.transcribe_with` (greedy, left-padded batches of 32, sorted by size;
+  a test shows a batch reads each crop as it reads alone), the read decision
+  14 keeps by `crop_scores.choose_turn`; the best pooled exact text is copied
+  to `adapter` (decision 17).
+- **A read through llama.cpp** (`LlamaServer.transcribe`): the crop as PNG,
+  free, at most `CROP_MAX_NEW_TOKENS` = 48 tokens, its confidence its least
+  sure token (0 for an empty read); servers for crops take 1,024 of context.
+  `Servers` runs several side by side, the job's CPUs split between them.
+- **The grammar** (`vlm.ANSWER_GRAMMAR`, the plan's GBNF), sent with each
+  request by `LlamaServer.ask(..., grammar=)`. The tests read the grammar's
+  own text with a small GBNF reader into a matcher and a generator: it takes
+  every `Answer.json()` (300 random answers and the edges) and rejects 16
+  forms (a fence, a date as printed, a range, single quotes, another order or
+  spacing, a field left out, 1999, month 13 or 00, day 32, a one-digit month,
+  `""`, `"none"`); 3,000 strings it generates all parse, each date written
+  back exactly, a day its month lacks (`2027-02-30`) parsing to none.
+
+**The crop smoke** (job `74537`, `short`, `cn3`, 8 CPUs, 48 GB, at
+`b0fbc37`; 00:03 to 00:25, 21 min 35 s; 0 entries open to others):
+
+- **Seconds a read** (`crop-speed`, real-val's first 50 crops both ways,
+  untrained Q8_0, run `20261201-000345`):
+
+  | Layout | Seconds a read (wall / 100) | One read's own seconds (mean) | Prompt / writing (ms, mean) | Resident memory a server |
+  |---|---:|---:|---:|---:|
+  | 1 server × 8 threads | **1.33** | 1.32 | 1,026 / 284 | 4.1 GiB |
+  | 2 × 4 | **1.23** | 2.45 | 1,968 / 472 | 3.5 GiB |
+  | 4 × 2 | **1.21** | 4.80 | 3,913 / 876 | 3.1 GiB |
+
+  The same text in all 100 reads under every layout. A read is 92 to 116
+  prompt tokens (the image's and the prompt's) and 10 written (at most 14);
+  the prompt takes three quarters of it. One server's time scales with its
+  threads, so splitting the CPUs gains 8 to 9% only: the reads are bound by
+  compute, not by waiting. Servers were ready in 2 to 5 s. So the suites'
+  10,586 reads are about 3.6 h on 8 CPUs; they went into two jobs of 2
+  servers × 4 threads (`74539`, `74540`), S2's 811 reads into a third.
+- **The loop learns** (`train_vlm.py --task crops --smoke`, run
+  `20261201-001118`, float32, 6 threads and 2 loader workers): model loaded
+  in 53 s; 6 steps of 16 crops (drawn: expdate-real 8, expdate-synth 15, gen
+  71, store 2), each step's loss 1.119, 0.798, 0.244, 0.360, 0.868, 0.796
+  (one micro-batch of mixed crops a step: noisy); **the probe's 32 crops
+  (plain views, seed + 1000) 0.645 before and 0.496 after**; 0.32 crops a
+  second, 35 tokens a second, the loader waiting 0.3% of the time. Its
+  checkpoint read (8 crops of each suite, both ways, batched): real-val 8 of
+  8 exact, synth-val-v2 7 of 8 (CER 0.018), 1.0 s a read.
+- **Its adapter takes the GGUF path:** merged in 7 s; Q8_0 in 60 s, bf16 in
+  36 s, the projector in 18 s. Against S7's untrained conversion (run
+  `20261201-002051`), **exactly the 196 tensors LoRA trains differ**, the
+  other 114 are byte-identical, and **all 316 of the projector's are
+  byte-identical** (decision 24's one projector holds); the metadata differs
+  in the name and size label, and the 4 README keys S7's smoke found missing.
+- **Its merged model and its GGUF read alike** (`crops-compare`, the first
+  20 real-val crops both ways, run `20261201-002156`): HF (float32) against
+  the bf16 GGUF **40 of 40 the same text** (the least sure token within
+  0.007); against the Q8_0 39 of 40 (within 0.037), and Q8_0 against bf16
+  39 of 40: the one read Q8_0 writes otherwise is its rounding, crop 18 read
+  upside down, `1302·20·ET` (HF, bf16) against `1302-20-ET`. 1.4 s a read for
+  HF, 1.5 s for each GGUF, on 8 threads.
+
+**The photo arm held to the grammar** (job `74538`, `short`, `cn2`, 4 CPUs,
+at `b0fbc37`; 00:03 to 02:13, 2 h 10 min; run `20261201-000326`, its
+answers owner-only beside the checkpoints; `grammar-diff` against S7's free
+run `20261123-222732`). The expiry, right / wrong / none:
+
+| Set | Free (S7) | Constrained | The nones went | Other moves |
+|---|---|---|---|---|
+| real-val (158 scored) | 124 / 9 / 24 | **140 / 17 / 0** | 16 right, 8 wrong | none |
+| store-val (34) | 10 / 9 / 11, 3 null, 1 claimed | **13 / 17 / 0**, 2 null, 2 claimed | 4 right, 7 wrong | 1 right made wrong, 1 null made a claim |
+
+Store-val by tag, free then constrained: clean (13) 3 / 3 / 7 then 7 / 6 /
+0, dot-matrix (3) 2 / 0 / 1 then 2 / 1 / 0, sideways (7) 2 / 3 / 2 then 1 /
+6 / 0, small-print (7) 3 / 3 / 1 then 3 / 4 / 0; other-face (4) 1 claimed,
+3 null then 2 and 2. As the expected table guessed, right went up and wrong
+too; on store-val wrong went up more (8) than right (3). Every one of the
+62 answers the grammar changed (48 on real-val, 14 on store-val) was looked
+at:
+
+- **The nones made right** were dates as printed (`21.10.18`, `09-10-2021`,
+  `23 JUL 21`, `12/2020`, `02-2023`, ...) that the model wrote in ISO form
+  once held to it: 15 of real-val's 16 and all 4 of store-val's. Real-val's
+  last had the expiry `null` and the date as the mfg, free.
+- **The nones made wrong** are the date's order resolved wrongly, not
+  misread print. On real-val: a two-digit year in the order the pack
+  didn't print 5 times (`21.11.23`, year first, as 2023-11-21; `29.11.21`
+  as 2021-11-29; `17.12.20` as 2020-12-17; `23-11-21`, year last, as
+  2023-11-21; `24/12/21` as 2021-12-21), a day and month swapped once
+  (`10/08/2021` as 2021-10-08), and twice the free answer had already
+  swapped the expiry and the mfg and the grammar only made it parse. On
+  store-val: twice a pack design's `03-03-2027` written with the mfg's
+  year (2025-03-03), once `10/2027` as 2024-10-31 (the mfg's year again),
+  twice the roles already swapped free, once a day and month swapped
+  (`04/02/2029` as 2029-04-02, where two other photos of the same design
+  came right), and once a dot-matrix expiry the model left `null` free,
+  constrained the mfg copied into it.
+- **The one right made wrong** (store-val, sideways): free `2031-04-30` and
+  `2026-04-01`, both right; constrained `2026-04-20` and `2023-04-20`. The
+  grammar starts the answer at `{"expiry": "` where the model starts with a
+  fence, and greedy decoding takes another path from there: it can change
+  an answer, not only its form.
+- **The mfg is filled in:** held to `"mfg": V`, the untrained model writes
+  a date where it wrote `null` or left the field out, mostly a copy of the
+  expiry: real-val's mfg claims 103 → 139 (36 nulls made claims), nulls 41
+  → 5. The scored field is the expiry; fine-tuning trains the `null`.
+- **The confidence** (the least sure token, raw softmax): where the grammar
+  forces a token the model didn't want, it is low whether the answer comes
+  out right or wrong. Real-val's 16 nones made right had 0.002 to 0.84
+  (one 0.9997), its 8 made wrong 0.0008 to 0.55; store-val's 4 made right
+  0.0001 to 0.98. Over all expiry answers, right against wrong, the AUROC
+  stays about where it was free: real-val 0.895 free, 0.888 constrained
+  (10th percentile of the right 0.83 → 0.64, median of the wrong 0.84 →
+  0.58); store-val 0.59 → 0.73 (19 and 30 answers). R4's threshold on the
+  constrained row has more low-confidence rights to lose.
+- **Its cost:** 34 s a real-val photo (median 29) and 62 s a store-val one
+  on 4 threads, where S7's free run took 7.0 and 12.2 on 24: 4.9 and 5.1
+  times slower on a sixth of the threads, so the grammar's own cost is
+  within that (not measured apart). The server peaked at 14.0 GiB resident
+  (S7: 13.4), `sacct` sampled 12.4 GiB for the job (32 GB asked).
+
+**The crop arm on S2's crops** (job `74541`, `vlm-s2 2`, `short`, `cn2`,
+02:15 to 02:50, 34 min 40 s; asked for 8 CPUs and shrunk while waiting to
+the 4 the queue had free, `scontrol update` taking `NumCPUs`,
+`MinCPUsNode` and `CPUsPerTask`; it then started at once; 811 reads, 2.5 s
+a read on two servers of 2 threads; 0 entries open to others). Section 6 of
+`experiments/m3-crop-reading/README.md`, which `summarise.py` checks
+against the job's summary. Pad 0, turned, right / wrong / none:
+
+| Pad 0, turned | real-val (187) | store (198) | v1's expiries (81) | store tall (41) |
+|---|---:|---:|---:|---:|
+| RapidOCR recogniser | 147 / 7 / 29 | 165 / 0 / 33 | 70 / 0 / 11 | 34 / 0 / 7 |
+| PP-OCRv6 small recogniser | 172 / 5 / 6 | 181 / 4 / 13 | 78 / 0 / 3 | 37 / 2 / 2 |
+| **Qwen3-VL-2B, crop arm, untrained** | **165 / 9 / 9** | **189 / 4 / 5** | **79 / 1 / 1** | **38 / 2 / 1** |
+
+- On the store crops it reads the most, as many wrong as PP-OCRv6 (4,
+  one of them the same crop); dot-matrix 36 / 2 / 2 against 31 / 2 / 7. On real-val fewer than
+  PP-OCRv6 and more wrong (exact text 165 against 169).
+- **It reads sideways text as cut:** 31 of 41 tall crops right without
+  turning (both recognisers 0); the expected table's guess ("it may read
+  some as cut") was right.
+- Its wrong reads are plausible dates (a digit or month changed,
+  `11/OCT/2021` as `11/04/2021`); on the store 2 `FEB` as `FE8`, the print
+  PP-OCRv6 also misread.
+
+**The crop arm on every suite** (`vlm-crops 2`: two servers of 4 threads
+on 8 CPUs, 24 GB asked, at `b0fbc37`; job `74539`, real-val's three suites
+and synth-val, `cn3`, 00:25 to 02:20; job `74540`, synth-val-v2 and the
+store's two, `cn3`, 02:20 to 04:19;
+`sacct` sampled 19.0 GiB for each; 0 entries open to others). 10,586 reads
+in 3 h 51 min of reading, 1.18 to 1.34 s a read (the smoke said 3.6 h).
+Both reads of every crop (decision 14), the one `choose_turn` keeps
+scored, no threshold; merged by `crops-report`:
+
+| Suite | Crops | Exact text | CER | Right / wrong / none (no date to score) | Kept read the right way up | Reads at the 48-token cap |
+|---|---:|---:|---:|---|---:|---:|
+| real-val | 187 | 164 | 0.039 | 166 / 11 / 6 (4) | 172 | 1 of 374 |
+| real-val-rot | 187 | 162 | 0.041 | 166 / 11 / 6 (4) | 173 | 3 |
+| real-val-rot180 | 187 | 166 | 0.034 | 168 / 7 / 8 (4) | 177 | 1 |
+| synth-val | 2,100 | 1,574 | 0.249 | 1,591 / 177 / 332 | 1,811 | 108 of 4,200 |
+| synth-val-v2 | 2,400 | 1,703 | 0.426 | 1,725 / 196 / 479 | 2,060 | 233 of 4,800 |
+| store-val | 63 | 61 | 0.005 | 58 / 1 / 1 (3) | 60 | 0 |
+| store-train | 169 | 150 | 0.032 | 131 / 3 / 4 (31) | 158 | 1 |
+
+By stratum, exact text of 300 (right / wrong / none):
+
+- **synth-val:** sideways 274 (277 / 11 / 12), month-word 268 (273 / 8 /
+  19), curved 266 (263 / 20 / 17), clean 263 (269 / 13 / 18), small 226
+  (226 / 29 / 45), mixed 180 (184 / 38 / 78), **dot-matrix 97** (99 / 58 /
+  143); tall 339 of 398, wide 1,235 of 1,702.
+- **synth-val-v2:** line-pair 275 (273 / 11 / 16), glued 272 (273 / 12 /
+  15), window 269 (270 / 14 / 16), upside-down 268 (272 / 10 / 18),
+  dense-panel 257 (259 / 19 / 22), embossed 197 (202 / 43 / 55), worn 155
+  (168 / 46 / 86), **nozzle-rows 10** (8 / 41 / 251).
+- **The store by tag** (store-val, then store-train; right / wrong /
+  none): clean 26 / 0 / 0 and 46 / 0 / 2, dot-matrix 5 / 1 / 0 and 30 / 2 /
+  2 (exact 30 of 40), sideways 12 / 0 / 1 and 31 / 1 / 0, small-print 14 /
+  0 / 0 and 20 / 0 / 0, other-face 1 / 0 / 0 and 4 / 0 / 0; tall 10 / 0 / 1
+  and 29 / 1 / 0.
+
+What the rows show:
+
+- **The store suites total S2's store row, not its reads:** 189 / 4 / 5
+  over both. They hold S2's 198 expiry and mfg boxes and 34 others with no
+  date to score (S4), cut by S4's recipe from the export, not S2's own
+  files. The 4 wrong: `11/2024` as `11/2034` (store-val, confidence 0.69),
+  and on store-train the kinds S2's crops showed: the separator read as a
+  colon (`22:06/2028`), `FEB` as `FE8` (once here, twice on S2's crops), a
+  number added (`11/03/2025` as `11/9/3/25`).
+- **Turned crops cost it little.** real-val-rot (every crop tall) 166 /
+  11 / 6, as cut; real-val-rot180 168 / 7 / 8, 2 more right and 4 fewer wrong
+  than as cut (177 of 187 keep the read turned upright there; why it beats
+  the crops as cut wasn't looked into). synth-val-v2's upside-down stratum 268 exact, with the clean ones.
+- **Where it fails it fails long:** nozzle-rows 10 exact of 300 (251
+  none), dot-matrix 97, worn 155, embossed 197. The failed reads run on:
+  233 of synth-val-v2's 4,800 reads and 108 of synth-val's 4,200 reached
+  the 48-token cap, a character or a word repeated (`A A A A ...`,
+  `100000...`, `i can i can ...`), other scripts, once LaTeX; a nozzle-rows
+  crop's two reads took 6.9 s on a server of 4 threads, the other strata's
+  5.0 to 5.2. The fine-tune is what fixes these; the CTC readers' rows on the
+  same suites come with S9 and S10.
+- **Its wrong reads look like dates:** a digit changed (`21.10.13` as
+  `20.10.13`, confidence 1.0), a month word made a number (`11/OCT/2021`
+  as `11/04/2021`), a digit dropped or split (`2021.11.10` as
+  `2021.1.1.10`). On real-val 3 of the 11 wrong are at confidence 0.9 or
+  more (156 of the 166 right); right against wrong, the AUROC is 0.915
+  (real-val), 0.914 (rot), 0.855 (rot180), 0.894 (synth-val), 0.871
+  (synth-val-v2), 0.941 on store-train's 3 wrong.
+- **Some wrong reads are the parser's, not the reader's:** 18 of
+  synth-val's 177 wrong and 31 of synth-val-v2's 196 are the text exactly
+  as printed, a two-digit-year date the generator writes day first
+  (`30.07.22`, truth 2022-07-30) that the frozen parser reads year first,
+  as ExpDate's real packs print it (real-val's `21.10.13` is 2021-10-13).
+  Every reader meets the same ones; none on real-val or the store.
+
+Found along the way:
+
+- **`sacct` sampled 19.0 GiB for two crop servers**, where `crop-speed`
+  measured 3.5 GiB resident a server. Not looked into (perhaps the GGUF
+  both servers map, counted twice, and the crops the Python process
+  holds); 24 GB was enough.
+- **A job's log holds the photo arm's answers:** `vlm-val` prints every
+  answer, store-val's 34 by number (no photo names). The logs
+  (`slurm/logs/`) are written 664 inside the 700 home, so nobody else can
+  reach them; S7b's five were made 600. S7's `74165` log, with store-val's
+  free answers, is still 664.
+- **The queue:** `short` had 3, 4 and 8 idle CPUs on `cn1` to `cn3` at
+  every look, so every job asked for 8 or fewer. `74537`, `74538` and
+  `74541` started within a minute; `74539` in 14 minutes, when the smoke
+  ended; `74540` waited 1 h 54 min, for a running slot (2 a user) and then
+  for 8 free CPUs, which only `74539`'s end gave (`74541`, shrunk to 4,
+  took `cn2`'s four first).
+
+Tests: `tests/test_vlm.py` 32 more: 12 for the crop arm (its inputs,
+stream, batching, reads, turns and llama replies), 19 for the grammar (16
+of them forms it refuses), 1 for what it changed; `tests/test_crop_scores.py`
+3 more. On the laptop the reader tests (353)
+pass; on the login node at `b0fbc37`, niced, the whole suite: **1,274
+passed, 24 skipped** in 5 min 37 s (`~/bestbefore-data/env/m3-s7b/tests.log`).
+
+**Not checked:** the slice's 24-CPU timing (the queue gave 8, so every
+seconds-a-read here is on 8 CPUs or fewer); the crop loop on a GPU (bf16,
+the batched evaluations' memory and speed, its 6,250 steps, the
+checkpoint it keeps: S9); batched HF reads against one at a time on a
+GPU (the test is a tiny model on the CPU); a crop read's seconds on the
+laptop (decision 26 asks for them; only S7b's 3-crop path check ran there,
+on Metal); the grammar's own cost apart from the thread count; the
+grammar's changed answers on the photos themselves (looked at from their
+texts and truths); whether a repetition penalty or a shorter cap would
+change a right crop read (the degenerate reads are the fine-tune's to
+fix); the parser's day-month order apart from reading in the suites'
+tallies (counted for synth-val only).
 
 ### S8. Roles, the strip and the pipeline · laptop
 
