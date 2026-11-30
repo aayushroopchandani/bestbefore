@@ -239,7 +239,12 @@ this repo.
 - **Queue:** first come, first served by submit time (every job has
   priority 1, every partition the same tier). A job submitted with
   `--hold` keeps its submit time when released, and a waiting job's CPUs,
-  memory and time limit can be changed with `scontrol update`. Other
+  memory and time limit can be changed with `scontrol update`. To shrink
+  its CPUs, give `NumCPUs`, `MinCPUsNode` and `CPUsPerTask` together
+  (`scontrol update JobId=N NumCPUs=4 MinCPUsNode=4 CPUsPerTask=4`: job
+  74541 then started at once on 4 free CPUs); `MinMemoryNode=16G` added
+  to that line was refused (`Invalid MinMemoryNode value`) and none of
+  the update applied (M3 S7b). Other
   users are capped at 2 running jobs too, so `squeue --start` can be far
   too early. It gives the time the first GPU frees up (on 2026-10-22 the
   same time to five jobs), and leaves out older jobs held back only by
@@ -280,7 +285,9 @@ this repo.
   `sacct`'s `MaxRSS` is sampled, so it can be far under the true peak
   (4.7 GB reported for 24 workers that each peaked near 0.9 GB, M2 S6),
   and it can overcount too: 27.5 GB for a job limited to 16 GB that wasn't
-  killed (M3 S1, job 73950). **ONNX Runtime** starts a thread per core of
+  killed (M3 S1, job 73950); 19.0 GiB for two llama-servers that
+  `crop-speed` measured at 3.5 GiB resident each (M3 S7b, jobs 74539 and
+  74540, 24 GB asked; not looked into). **ONNX Runtime** starts a thread per core of
   the whole node (48) and pins each unless told how many; inside a job's
   cgroup every pin fails (`pthread_setaffinity_np failed`). Set
   `intra_op_num_threads` to the job's CPUs in every session (M3 S1).
@@ -474,7 +481,7 @@ this repo.
   come); M3 S1 added 28 packages that way and changed none. The whole test
   suite (737 tests) takes 3 to 5 minutes on the login node, niced (955 in
   3 minutes, M3 S4; 1,173 in 6 min 21 s, M3 S6; 1,239 in 9 min 5 s, M3
-  S7). An `ssh` link can drop
+  S7; 1,274 in 5 min 37 s, M3 S7b). An `ssh` link can drop
   mid-run and take the run with it (`Broken pipe`, M3 S4): start anything
   longer than a minute under `nohup`, its output to an owner-only file.
   **`ssh bbhpc '... nohup CMD > file 2>&1 < /dev/null &'` still waits for
@@ -507,11 +514,23 @@ this repo.
   float32 reads a real-val photo in 3 to 9 s, llama.cpp's Q8_0 in about 5
   to 11 s; a LoRA step in float32 trains at 64 tokens a second (22
   threads). llama-server there holds 10 to 13 GiB resident at up to 1,850
-  visual tokens: ask 32 GB. The laptop runs llama.cpp's own `b12017`
+  visual tokens: ask 32 GB. **`b12017` writes the turn's end,
+  `<|im_end|>`, as an empty token** with its id (151645) in a reply's
+  tokens: filter it by id, not text (M3 S7b). A crop read (92 to 116
+  prompt tokens, about 10 written) takes 1.33 s on one server of 8
+  threads on `cn3`, 1.23 s a read on two of 4 and 1.21 on four of 2: the
+  reads are bound by compute, so splitting the CPUs gains 8 to 9% only;
+  2.5 s a read on two servers of 2 threads (`cn2`); 3.1 to 4.1 GiB
+  resident a server. Held to a GBNF grammar, a photo took 34 s (real-val)
+  and 62 s (store-val) on 4 threads, the server peaking at 14.0 GiB (M3
+  S7b). The laptop runs llama.cpp's own `b12017`
   release (`~/opt/llama.cpp-b12017/`): on Metal, 9.8 s a photo warm at
   1,458 prompt tokens, 26 to 31 s at the cap's 1,932 with the swap 9.8 of
   12 GB full (2026-11-30), its footprint (`footprint -p`, Metal included,
-  the mapped model files not) at most 1.8 GiB. **`shutil.copy` carries a file's mode past the umask** (664
+  the mapped model files not) at most 1.8 GiB. Two servers side by side
+  on Metal ran out of the GPU's memory
+  (`kIOGPUCommandBufferCallbackErrorOutOfMemory`, HTTP 500): the laptop
+  reads with one (M3 S7b). **`shutil.copy` carries a file's mode past the umask** (664
   into an owner-only folder, M3 S7): use `copyfile` there.
 - **GPU driver:** 560.35.05 on both GPU nodes (`nvidia-smi` in M1's job on
   `cn6`, 2026-10-15, and M2's on `cn5`, 2026-10-24; the 570.86 first
