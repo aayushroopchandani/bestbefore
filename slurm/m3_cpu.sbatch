@@ -76,6 +76,26 @@
 #   vlm-val
 #         S7: the untrained model as our Q8_0 GGUF on every real-val and
 #         store-val photo (scripts/score_vlm.py val); store answers owner-only.
+#   vlm-crop-smoke
+#         S7b, first: the crop arm's seconds a read, 100 reads of real-val's
+#         crops (50 crops, both turns) through the untrained Q8_0, one server
+#         with the job's CPUs against several side by side, the CPUs split
+#         (scripts/score_vlm.py crop-speed): what sizes every crop job. Then the
+#         crop loop's CPU smoke (train_vlm.py --task crops --smoke, float32: 6
+#         steps, probe crops' loss before and after), its adapter merged and
+#         converted (Q8_0, and bf16 to tell Q8_0's rounding apart), its files
+#         against S7's untrained ones (the projector byte-identical), and the
+#         merged model against both GGUFs on 20 real-val crops read both ways.
+#         Owner-only: the smoke's stream draws store crops.
+#   vlm-s2 SERVERS
+#         S7b: S2's hand-drawn crops (its own PNGs, real-val's and the store's)
+#         read by the untrained crop arm at R1's pad, as cut and turned
+#         (scripts/score_vlm.py s2), into an owner-only folder beside S2's run.
+#   vlm-crops SERVERS SUITE[:K/N] ...
+#         S7b: the untrained crop arm on crop suites through llama-server,
+#         SERVERS side by side, each a share of the job's CPUs; SUITE:K/N reads
+#         the K-th of N runs of a long suite (scripts/score_vlm.py crops).
+#         Store suites' reads owner-only.
 #
 #   cd ~/bestbefore && sbatch slurm/m3_cpu.sbatch crop-experiment
 #   cd ~/bestbefore && sbatch --cpus-per-task=4 --mem=8G --time=00:30:00 slurm/m3_cpu.sbatch store-crops
@@ -86,6 +106,9 @@
 #   cd ~/bestbefore && sbatch --cpus-per-task=24 --mem=64G --time=04:00:00 slurm/m3_cpu.sbatch vlm-gguf
 #   cd ~/bestbefore && sbatch --cpus-per-task=24 --mem=64G --time=03:00:00 slurm/m3_cpu.sbatch vlm-smoke
 #   cd ~/bestbefore && sbatch --cpus-per-task=24 --mem=32G --time=03:00:00 slurm/m3_cpu.sbatch vlm-val
+#   cd ~/bestbefore && sbatch --cpus-per-task=8 --mem=48G --time=03:00:00 slurm/m3_cpu.sbatch vlm-crop-smoke
+#   cd ~/bestbefore && sbatch --cpus-per-task=8 --mem=24G --time=02:00:00 slurm/m3_cpu.sbatch vlm-s2 2
+#   cd ~/bestbefore && sbatch --cpus-per-task=8 --mem=24G --time=06:00:00 slurm/m3_cpu.sbatch vlm-crops 2 real-val synth-val:1/3
 #SBATCH --job-name=m3-cpu
 #SBATCH --partition=short
 #SBATCH --cpus-per-task=24
@@ -248,8 +271,58 @@ vlm-val)
     OUT=$($MAIN -c 'from bestbefore.config import checkpoint_dir; print(checkpoint_dir() / "m3" / "vlm-gguf")')/untrained
     $MAIN scripts/score_vlm.py val --gguf untrained="$OUT/model-q8_0.gguf,$OUT/mmproj-f16.gguf"
     ;;
+vlm-crop-smoke)
+    umask 077                   # the stream draws store crops; the adapter has seen them
+    export OMP_WAIT_POLICY=PASSIVE
+    CK=$($MAIN -c 'from bestbefore.config import checkpoint_dir; print(checkpoint_dir())')
+    UNTRAINED=$CK/m3/vlm-gguf/untrained
+    N=$SLURM_CPUS_PER_TASK
+    LAYOUTS=(--layout "1x$N")
+    for k in 2 3 4 6; do
+        if [ $((N % k)) -eq 0 ] && [ $((N / k)) -ge 2 ]; then LAYOUTS+=(--layout "${k}x$((N / k))"); fi
+    done
+    $MAIN scripts/score_vlm.py crop-speed --gguf untrained="$UNTRAINED/model-q8_0.gguf,$UNTRAINED/mmproj-f16.gguf" \
+        "${LAYOUTS[@]}"
+    $MAIN scripts/train_vlm.py train --task crops --smoke --device cpu --threads $((N - 2)) --workers 2
+    RUN=$(ls -dt "$CK"/m3/vlm/*-m3-vlm-crop-smoke | head -n 1)
+    $MAIN scripts/train_vlm.py merge --adapter "$RUN/adapter" --out "$RUN/merged"
+    PYTHON=$MAIN scripts/vlm_gguf.sh "$RUN/merged" "$RUN/gguf" q8_0 bf16
+    $MAIN scripts/score_vlm.py tensors --name m3-vlm-crop-smoke-files \
+        --pair model="$RUN/gguf/model-q8_0.gguf,$UNTRAINED/model-q8_0.gguf" \
+        --pair mmproj="$RUN/gguf/mmproj-f16.gguf,$UNTRAINED/mmproj-f16.gguf"
+    $MAIN scripts/score_vlm.py crops-compare --crops 20 --hf "$RUN/merged" --threads "$N" \
+        --gguf smoke="$RUN/gguf/model-q8_0.gguf,$RUN/gguf/mmproj-f16.gguf" \
+        --gguf smoke-bf16="$RUN/gguf/model-bf16.gguf,$RUN/gguf/mmproj-f16.gguf"
+    open=$(find "$RUN" -perm /077 | wc -l)
+    echo "entries open to others in the smoke's folder: $open"
+    ;;
+vlm-s2)
+    umask 077                   # S2's store crops and their reads
+    export OMP_WAIT_POLICY=PASSIVE
+    OUT=$($MAIN -c 'from bestbefore.config import checkpoint_dir; print(checkpoint_dir() / "m3" / "vlm-gguf")')/untrained
+    $MAIN scripts/score_vlm.py s2 --gguf untrained="$OUT/model-q8_0.gguf,$OUT/mmproj-f16.gguf" --servers "${2:-1}"
+    GEN=$($MAIN -c 'from bestbefore.config import generated_dir; print(generated_dir())')
+    open=$(find "$GEN"/m3/crop-experiment -perm /077 | wc -l)
+    echo "entries open to others under crop-experiment: $open"
+    ;;
+vlm-crops)
+    umask 077                   # store suites' reads
+    export OMP_WAIT_POLICY=PASSIVE
+    OUT=$($MAIN -c 'from bestbefore.config import checkpoint_dir; print(checkpoint_dir() / "m3" / "vlm-gguf")')/untrained
+    SERVERS=${2:?the servers side by side}
+    shift 2
+    for spec in "$@"; do
+        PART=()
+        [ "${spec#*:}" = "$spec" ] || PART=(--part "${spec#*:}")
+        $MAIN scripts/score_vlm.py crops --gguf untrained="$OUT/model-q8_0.gguf,$OUT/mmproj-f16.gguf" \
+            --servers "$SERVERS" --suite "${spec%%:*}" "${PART[@]}"
+    done
+    CK=$($MAIN -c 'from bestbefore.config import checkpoint_dir; print(checkpoint_dir())')
+    open=$(find "$CK"/m3/vlm -perm /077 | wc -l)
+    echo "entries open to others under the vlm's checkpoints: $open"
+    ;;
 *)
-    echo "unknown task '${1:-}': one of env, crop-experiment, crops-smoke, crops, store-crops, visibility, smoke-crnn, ppocr-route, vlm-set, vlm-gguf, vlm-smoke, vlm-val"
+    echo "unknown task '${1:-}': one of env, crop-experiment, crops-smoke, crops, store-crops, visibility, smoke-crnn, ppocr-route, vlm-set, vlm-gguf, vlm-smoke, vlm-val, vlm-crop-smoke, vlm-s2, vlm-crops"
     exit 2
     ;;
 esac

@@ -322,7 +322,7 @@ class Stream(torch.utils.data.IterableDataset):
         envs: dict[str, object] = {}
         try:
             while True:
-                drawn = [self._sample(rng, envs) for _ in range(self.batch * self.pool)]
+                drawn = [self.sample(rng, envs) for _ in range(self.batch * self.pool)]
                 views = [d[0] for d in drawn]
                 for b in width_buckets(views, self.batch, rng, self.spec.max_width):
                     yield collate([views[i] for i in b], [drawn[i][1] for i in b], [drawn[i][2] for i in b],
@@ -331,7 +331,11 @@ class Stream(torch.utils.data.IterableDataset):
             for env in envs.values():
                 env.close()
 
-    def _sample(self, rng: np.random.Generator, envs: dict) -> tuple[np.ndarray, str, int, int]:
+    def sample(self, rng: np.random.Generator, envs: dict) -> tuple[np.ndarray, str, int, int]:
+        """One draw and its cut (the view, its text, its pile's number in
+        the mix, its record), from `envs`' open piles (opened here as
+        needed). The VLM's crop arm trains on this same draw, one crop at a
+        time (S7b)."""
         p, i = self.mix.draw(rng)
         name = self.mix.names[p]
         if name not in envs:

@@ -1,11 +1,14 @@
 """Qwen3-VL-2B, M3's third reader (docs/m3-date-reader.md, "Qwen3-VL-2B",
-decision 18): its prompt, the answers it is trained to give, the images it
-sees, and the examples of its training set.
+decisions 18 and 23 to 25): its prompts, the answers it is trained to give,
+the images it sees, and the examples of its training set.
 
-The VLM takes a whole photo, or for a generated photo a panel round one
-generated block, and answers `{"expiry": ..., "mfg": ...}` in JSON, each a
-date as YYYY-MM-DD, YYYY-MM when no day is printed, or null. No detector,
-no parser, no rules: that is what it is there to test.
+Two arms, one base model (decision 23). The photo arm takes a whole photo,
+or for a generated photo a panel round one generated block, and answers
+`{"expiry": ..., "mfg": ...}` in JSON, each a date as YYYY-MM-DD, YYYY-MM
+when no day is printed, or null. No detector, no parser, no rules: that is
+what it is there to test. The crop arm transcribes a crop as the CTC
+readers read it (CROP_PROMPT): the text as printed, which the frozen parser
+then judges, read both ways (decision 14).
 
 Where the answers come from (`*_answer`):
   store    the frozen labels: an expiry box's value, else on a photo that
@@ -32,6 +35,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import re
 import struct
 from collections.abc import Iterator, Sequence
@@ -52,6 +56,9 @@ PROMPT = ("Read the dates printed on this product. Answer with JSON only: "
           "or YYYY-MM when no day is printed. If the expiry is printed as a shelf life from "
           "the manufacture date, work it out. If no expiry is visible, write null.")
 FIELDS = ("expiry", "mfg")
+# The crop arm's prompt (decision 23): a transcription, not a date, so the
+# parser after it is the CTC readers' own.
+CROP_PROMPT = "Write the text in this image exactly as printed. Answer with the text only."
 
 
 @dataclass(frozen=True)
@@ -192,6 +199,15 @@ def to_model_size(image: Image.Image) -> Image.Image:
 def visual_tokens(width: int, height: int) -> int:
     """How many visual tokens an image of this (model) size becomes."""
     return (width // FACTOR) * (height // FACTOR)
+
+
+def crop_image(view) -> Image.Image:
+    """A crop's view (an RGB array, as data.plain_view or augmented_view
+    cut it) as the crop arm reads it: at its model size. A box at most
+    64 px across (decision 4) is enlarged to the processor's floor,
+    MIN_PIXELS: about 64 to 100 visual tokens."""
+    import numpy as np
+    return to_model_size(Image.fromarray(np.ascontiguousarray(view)))
 
 
 # --- Answers from labels, rules and sidecars ------------------------------------------------
@@ -640,31 +656,36 @@ LORA = {"r": 16, "lora_alpha": 32, "lora_dropout": 0.05}
 IGNORE = -100           # a label the loss skips
 
 
-def prompt_text(processor) -> str:
+def prompt_text(processor, prompt: str = PROMPT) -> str:
     """The chat as Qwen's template writes it, up to the assistant's turn:
     '<|im_start|>user\\n<|vision_start|><|image_pad|><|vision_end|>PROMPT<|im_end|>\\n<|im_start|>assistant\\n'."""
-    messages = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": PROMPT}]}]
+    messages = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": prompt}]}]
     return processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False)
 
 
-def answer_ids(processor, answer: Answer) -> list[int]:
-    """The answer's tokens as the model should write them: its JSON, then
-    <|im_end|>, which ends its turn."""
-    return processor.tokenizer(answer.json() + "<|im_end|>", add_special_tokens=False)["input_ids"]
+def target_ids(processor, target: Answer | str) -> list[int]:
+    """The target's tokens as the model should write them: a photo's answer
+    as its JSON, a crop's text as printed (case kept), then <|im_end|>,
+    which ends its turn."""
+    text = target.json() if isinstance(target, Answer) else target
+    return processor.tokenizer(text + "<|im_end|>", add_special_tokens=False)["input_ids"]
 
 
-def model_inputs(processor, image: Image.Image, answer: Answer | None = None) -> dict:
+def model_inputs(processor, image: Image.Image, target: Answer | str | None = None, prompt: str = PROMPT) -> dict:
     """One image's inputs: the prompt's tokens with the image's visual
     tokens (the processor told not to resize: the image is at its model
-    size), and, given an answer, its tokens after them with `labels` that
-    are IGNORE everywhere else: the loss falls on the answer only."""
+    size), and, given a target (a photo's Answer, a crop's text with
+    CROP_PROMPT), its tokens after them with `labels` that are IGNORE
+    everywhere else: the loss falls on the target only."""
     import torch
     if image.size != model_size(*image.size):
         raise ValueError(f"{image.size} isn't a model size")
-    out = dict(processor(text=[prompt_text(processor)], images=[image], return_tensors="pt", do_resize=False))
-    if answer is None:
+    out = dict(processor(text=[prompt_text(processor, prompt)], images=[image], return_tensors="pt", do_resize=False))
+    if target is None:
         return out
-    ids = torch.tensor([answer_ids(processor, answer)], dtype=out["input_ids"].dtype)
+    if isinstance(target, str) and not target:
+        raise ValueError("a crop's text is never empty")
+    ids = torch.tensor([target_ids(processor, target)], dtype=out["input_ids"].dtype)
     n = out["input_ids"].shape[1]
     out["input_ids"] = torch.cat([out["input_ids"], ids], 1)
     out["attention_mask"] = torch.cat([out["attention_mask"], torch.ones_like(ids)], 1)
@@ -715,6 +736,95 @@ def answer_with(model, processor, image: Image.Image, max_new_tokens: int = 64) 
     return {"text": text, "tokens": tokens, "answer": parsed.answer.as_dict(), "problems": list(parsed.problems),
             "confidence": value_confidence(tokens), "prompt_tokens": inputs["input_ids"].shape[1],
             "seconds": round(time.perf_counter() - t0, 3)}
+
+
+# --- The crop arm's reads (decision 23) -------------------------------------------------------
+
+CROP_MAX_NEW_TOKENS = 48    # a crop's text: real-val's 8 to 11 characters, a digit a token
+
+
+def crop_read(text: str, tokens: Sequence[tuple[str, float]], seconds: float, **extra) -> dict:
+    """One transcription as the crop arm's read: its text, its tokens with
+    their probabilities, and its confidence (decision 15, as a CTC read's):
+    its least sure token, 0 for an empty read. `score` holds it under the
+    name crop_scores.choose_turn reads."""
+    tokens = [(t, float(p)) for t, p in tokens]
+    return {"text": text, "tokens": tokens, "score": min((p for _, p in tokens), default=0.0),
+            "seconds": round(seconds, 3), **extra}
+
+
+def transcribe_with(model, processor, images: Sequence[Image.Image], batch: int = 32,
+                    max_new_tokens: int = CROP_MAX_NEW_TOKENS) -> list[dict]:
+    """The HF model's greedy transcriptions of crops (each at its model
+    size) with CROP_PROMPT, `batch` at a time (sorted by size, so a batch
+    pads little; returned in the order given), the prompts padded on the
+    left so every row's answer starts at the same place; each a crop_read,
+    its tokens' probabilities a plain softmax of the raw logits (as
+    answer_with). Training's checkpoints read with it on the GPU (decision 17)."""
+    import time
+    import torch
+    tok = processor.tokenizer
+    stops = {tok.eos_token_id, tok.pad_token_id, tok.convert_tokens_to_ids("<|im_end|>")}
+    text = prompt_text(processor, CROP_PROMPT)
+    order = sorted(range(len(images)), key=lambda i: (images[i].size[0] * images[i].size[1], i))
+    side, tok.padding_side = tok.padding_side, "left"
+    out = []
+    try:
+        for s in range(0, len(order), batch):
+            group = [images[i] for i in order[s:s + batch]]
+            for im in group:
+                if im.size != model_size(*im.size):
+                    raise ValueError(f"{im.size} isn't a model size")
+            t0 = time.perf_counter()
+            inputs = processor(text=[text] * len(group), images=group, return_tensors="pt", padding=True,
+                               do_resize=False)
+            inputs = {k: v.to(model.device) for k, v in inputs.items()}
+            with torch.inference_mode():
+                gen = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False, temperature=None,
+                                     top_p=None, top_k=None, output_logits=True, return_dict_in_generate=True,
+                                     pad_token_id=tok.pad_token_id)
+            seconds = (time.perf_counter() - t0) / len(group)
+            n = inputs["input_ids"].shape[1]
+            for i in range(len(group)):
+                tokens = []
+                for t, logits in zip(gen.sequences[i, n:].tolist(), gen.logits):
+                    if t in stops:
+                        break
+                    tokens.append((tok.decode([t]), torch.softmax(logits[i].float(), -1)[t].item()))
+                out.append(crop_read("".join(t for t, _ in tokens), tokens, seconds,
+                                     prompt_tokens=int(inputs["attention_mask"][i].sum())))
+    finally:
+        tok.padding_side = side
+    back = [None] * len(images)
+    for i, r in zip(order, out):
+        back[i] = r
+    return back
+
+
+def turned_views(views: Sequence) -> list[tuple[int, int, object]]:
+    """Decision 14's two reads of each view (an RGB array): (its index, the
+    quarter turn, the view turned that far anticlockwise), a wide view at
+    0 and 2, a tall one at 1 and 3, as onnx_run.read_oriented turns them."""
+    import numpy as np
+    from . import crops
+    return [(k, q, np.ascontiguousarray(np.rot90(v, q)))
+            for k, v in enumerate(views) for q in crops.turns(v.shape[0] > v.shape[1])]
+
+
+def choose_reads(reads: Sequence[dict], n: int) -> list[dict]:
+    """Each crop's two reads (in turned_views' order, each with its `k`)
+    down to the one decision 14 keeps, chosen as crop_scores.choose_turn
+    chooses (the read that holds a date, then the more confident), with
+    both reads' seconds summed."""
+    from .crop_scores import choose_turn
+    out = []
+    for k in range(n):
+        pair = reads[2 * k:2 * k + 2]
+        chosen = choose_turn(pair)
+        other = pair[1] if chosen is pair[0] else pair[0]
+        out.append({**chosen, "seconds": round(sum(r["seconds"] for r in pair), 3),
+                    "other": {key: other[key] for key in ("text", "score", "k")}})
+    return out
 
 
 def _kinds_in(args: tuple[Path, int, int]) -> list[str]:
@@ -775,9 +885,17 @@ def score_answer(truth: Answer | None, said: dict) -> dict:
 # the marker: llama-server (b12017) draws a random one each start, so a
 # prompt can't smuggle one in, and publishes it at /props (S7).
 MEDIA = "<__media__>"
-LLAMA_PROMPT = f"<|im_start|>user\n{MEDIA}{PROMPT}<|im_end|>\n<|im_start|>assistant\n"
+
+
+def llama_prompt(prompt: str = PROMPT) -> str:
+    return f"<|im_start|>user\n{MEDIA}{prompt}<|im_end|>\n<|im_start|>assistant\n"
+
+
+LLAMA_PROMPT = llama_prompt(PROMPT)
+LLAMA_CROP_PROMPT = llama_prompt(CROP_PROMPT)
 MAX_NEW_TOKENS = 64
-LLAMA_BIN = Path.home() / "opt" / "llama.cpp" / "build" / "bin"
+# llama.cpp's binaries: the cluster's build; $LLAMA_BIN names another (the laptop's release).
+LLAMA_BIN = Path(os.environ.get("LLAMA_BIN") or Path.home() / "opt" / "llama.cpp" / "build" / "bin")
 
 
 class LlamaServer:
@@ -833,14 +951,15 @@ class LlamaServer:
             self.proc.kill()
         self._log.close()
 
-    def ask(self, jpeg: bytes, max_new_tokens: int = MAX_NEW_TOKENS) -> dict:
-        """One image's answer (its PNG or JPEG bytes), as answer_with gives
-        the HF model's, with llama.cpp's own timings."""
+    def complete(self, image: bytes, prompt: str, max_new_tokens: int) -> tuple[dict, float]:
+        """/completion's reply to one image (its PNG or JPEG bytes) and a
+        llama_prompt, greedy, and the seconds it took; each token's
+        probability the raw logits' softmax (post_sampling_probs off)."""
         import base64
         import time
         import urllib.request
-        prompt = LLAMA_PROMPT.replace(MEDIA, self.marker)
-        body = {"prompt": {"prompt_string": prompt, "multimodal_data": [base64.b64encode(jpeg).decode()]},
+        body = {"prompt": {"prompt_string": prompt.replace(MEDIA, self.marker),
+                           "multimodal_data": [base64.b64encode(image).decode()]},
                 "n_predict": max_new_tokens, "temperature": 0, "top_k": 1, "repeat_penalty": 1.0, "seed": 0,
                 "n_probs": 1, "post_sampling_probs": False, "cache_prompt": False}
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/completion", json.dumps(body).encode(),
@@ -848,7 +967,17 @@ class LlamaServer:
         t0 = time.perf_counter()
         with urllib.request.urlopen(req, timeout=1800) as r:
             out = json.loads(r.read())
-        return llama_reply(out, time.perf_counter() - t0)
+        return out, time.perf_counter() - t0
+
+    def ask(self, image: bytes, max_new_tokens: int = MAX_NEW_TOKENS) -> dict:
+        """The photo arm's answer to one image, as answer_with gives the HF
+        model's, with llama.cpp's own timings."""
+        return llama_reply(*self.complete(image, LLAMA_PROMPT, max_new_tokens))
+
+    def transcribe(self, image: bytes, max_new_tokens: int = CROP_MAX_NEW_TOKENS) -> dict:
+        """The crop arm's read of one crop at its model size (PNG), as
+        transcribe_with gives the HF model's."""
+        return crop_reply(*self.complete(image, LLAMA_CROP_PROMPT, max_new_tokens))
 
 
 # Qwen's <|endoftext|> and <|im_end|>. llama-server (b12017) writes the turn's
@@ -856,18 +985,34 @@ class LlamaServer:
 END_IDS = (151643, 151645)
 
 
+def _llama_tokens(out: dict) -> list[tuple[str, float]]:
+    """Each token of a /completion reply with its probability (logprob
+    without post_sampling_probs, prob with it), the turn's end left out (as
+    answer_with leaves it out: a read's confidence is its text's tokens')."""
+    return [(p["token"], math.exp(p["logprob"]) if "logprob" in p else p["prob"])
+            for p in out.get("completion_probabilities", [])
+            if p.get("id") not in END_IDS and p["token"] != "<|im_end|>"]
+
+
+def _timings(out: dict) -> dict:
+    timings = out.get("timings", {})
+    return {k: timings.get(k) for k in ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms")}
+
+
 def llama_reply(out: dict, seconds: float) -> dict:
     """/completion's reply as answer_with's: the text, each token with its
-    probability (logprob without post_sampling_probs, prob with it), the
-    turn's end left out (as answer_with leaves it out), the parsed answer,
-    and llama.cpp's timings."""
-    tokens = [(p["token"], math.exp(p["logprob"]) if "logprob" in p else p["prob"])
-              for p in out.get("completion_probabilities", [])
-              if p.get("id") not in END_IDS and p["token"] != "<|im_end|>"]
+    probability, the parsed answer, and llama.cpp's timings."""
+    tokens = _llama_tokens(out)
     text = out["content"]
     parsed = parse_answer(text)
-    timings = out.get("timings", {})
+    timings = _timings(out)
     return {"text": text, "tokens": tokens, "answer": parsed.answer.as_dict(), "problems": list(parsed.problems),
-            "confidence": value_confidence(tokens), "prompt_tokens": timings.get("prompt_n"),
-            "seconds": round(seconds, 3),
-            "timings": {k: timings.get(k) for k in ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms")}}
+            "confidence": value_confidence(tokens), "prompt_tokens": timings["prompt_n"],
+            "seconds": round(seconds, 3), "timings": timings}
+
+
+def crop_reply(out: dict, seconds: float) -> dict:
+    """/completion's reply to a crop as transcribe_with's read: its text,
+    tokens and least sure token, with llama.cpp's timings."""
+    timings = _timings(out)
+    return crop_read(out["content"], _llama_tokens(out), seconds, prompt_tokens=timings["prompt_n"], timings=timings)

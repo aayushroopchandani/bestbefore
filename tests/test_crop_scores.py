@@ -80,3 +80,49 @@ def test_score_rows_and_tally():
     ms = crop_scores.mean_ms(rows)
     assert (ms["rapidocr/alone/0"], ms["rapidocr/turned/0"]) == (10.0, 20.0)   # turned: both reads
     assert m3.crop_recipe(rows)["turn"] is True
+
+
+# --- The VLM's reads of S2's crops and the crop suites (S7b) ----------------------------------------
+
+def test_a_reader_added_later_is_scored_in_its_own_configurations():
+    reads = [read("s0001", "qwen3vl", "alone", 0.0, k, t, s) for k, t, s in
+             ((0, "LZOZ/E0", 0.6), (1, "03/2027", 0.9), (3, "LZOZ/E0", 0.5))]
+    rows = crop_scores.score_rows([STORE], reads, readers=("qwen3vl",), modes=("alone", "turned"), pads=(0.0,))
+    assert [(r["config"], r["outcome"], r["k"]) for r in rows] == [
+        ("qwen3vl/alone/0", "none", 0), ("qwen3vl/turned/0", "right", 1)]
+
+
+class FakeCrop:
+    def __init__(self, key, text, parts=None, **tags):
+        self.key, self.text, self.parts, self.cls, self.role, self.tags = key, text, parts, "date", None, tags
+
+
+def test_a_suite_row_scores_text_date_and_turn():
+    crop = FakeCrop("synth-val-v2/1", "EXP 03/2027", (2027, 3, None), stratum="worn", upright=2)
+    row = crop_scores.suite_row("synth-val-v2", crop, {"text": "exp 03/2021", "score": 0.4, "k": 2, "seconds": 1.5},
+                                "wide")
+    assert (row["exact"], row["outcome"], row["date"], row["truth"]) == (False, "wrong", "2021-03", "2027-03")
+    assert row["cer"] == 1 / len("EXP 03/2027") and row["k"] == row["upright"] == 2
+    right = crop_scores.suite_row("synth-val-v2", crop, {"text": "Exp  03/2027", "score": 0.9, "k": 0,
+                                                          "seconds": 1.0}, "wide")
+    assert right["exact"] and right["outcome"] == "right" and right["cer"] == 0.0
+    other = crop_scores.suite_row("store-val", FakeCrop("store-val/3", "12.05.2025", None, tag="clean"),
+                                  {"text": "12.05.2025", "score": 0.9, "k": 0, "seconds": 1.0}, "wide")
+    assert other["outcome"] is None and other["exact"]          # an `other` date: text only
+
+
+def test_a_suite_tally_counts_by_stratum_tag_and_shape():
+    rows = [{"shape": "wide", "stratum": "worn", "tag": None, "exact": True, "cer": 0.0, "outcome": "right",
+             "k": 0, "upright": 0, "seconds": 2.0},
+            {"shape": "tall", "stratum": "worn", "tag": None, "exact": False, "cer": 0.5, "outcome": "wrong",
+             "k": 3, "upright": 1, "seconds": 4.0},
+            {"shape": "wide", "stratum": "clean", "tag": None, "exact": False, "cer": 1.0, "outcome": None,
+             "k": 2, "upright": 2, "seconds": 3.0}]
+    t = crop_scores.suite_tally(rows)
+    assert list(t)[0] == "all" and set(t) == {"all", "shape:wide", "shape:tall", "stratum:worn", "stratum:clean"}
+    assert {k: t["all"][k] for k in ("n", "exact", "right", "wrong", "none", "no_truth", "upright")} == \
+        {"n": 3, "exact": 1, "right": 1, "wrong": 1, "none": 0, "no_truth": 1, "upright": 2}
+    assert t["all"]["cer"] == 0.5 and t["all"]["seconds"] == 3.0
+    assert t["stratum:worn"]["wrong"] == 1 and t["shape:tall"]["n"] == 1
+    halves = crop_scores.merge_tallies([crop_scores.suite_tally(rows[:1]), crop_scores.suite_tally(rows[1:])])
+    assert halves == t

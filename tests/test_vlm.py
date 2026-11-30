@@ -469,7 +469,6 @@ def test_a_llama_reply_reads_as_an_hf_answer():
              [('{"', 0.9), ("expiry", 0.99), ('":', 1.0), (' "', 0.98), ("2", 0.97), ("0", 0.96), ("2", 0.95),
               ("7", 0.5), ("-", 0.99), ("0", 0.9), ("3", 0.8), ('",', 0.99), (' "', 0.99), ("mfg", 0.9),
               ('":', 0.99), (" null", 0.7), ("}", 0.99), ("<|im_end|>", 0.99)]]
-    probs.append({"token": "", "logprob": float(np.log(0.3)), "id": 151645})     # b12017 writes the end so
     out = {"content": '{"expiry": "2027-03", "mfg": null}', "completion_probabilities": probs,
            "timings": {"prompt_n": 812, "prompt_ms": 2000.0, "predicted_n": 18, "predicted_ms": 600.0}}
     reply = vlm.llama_reply(out, 2.7)
@@ -516,3 +515,160 @@ def test_the_probe_closes_the_set_before_the_loader_forks(tmp_path, processor, l
         train_vlm.Examples(tmp_path / "set", [1], processor)[0]
     probe.close()
     assert train_vlm.Examples(tmp_path / "set", [1], processor)[0]["input_ids"].shape[0] == 1
+
+
+# --- The crop arm (S7b, decision 23) ----------------------------------------------------------------
+
+def test_a_crops_target_is_its_text_and_the_loss_falls_on_it_only(processor):
+    image = vlm.crop_image(np.asarray(_image(0, (90, 20))))
+    with_text = vlm.model_inputs(processor, image, "EXP 04/12/2026", prompt=vlm.CROP_PROMPT)
+    prompt = vlm.model_inputs(processor, image, prompt=vlm.CROP_PROMPT)
+    n = prompt["input_ids"].shape[1]
+    assert with_text["input_ids"][0, :n].tolist() == prompt["input_ids"][0].tolist()
+    labels = with_text["labels"][0]
+    assert (labels[:n] == vlm.IGNORE).all() and (labels[n:] != vlm.IGNORE).all()
+    assert processor.tokenizer.decode(labels[n:]) == "EXP 04/12/2026<|im_end|>"     # case kept, as printed
+    assert vlm.CROP_PROMPT in processor.tokenizer.decode(prompt["input_ids"][0])
+    with pytest.raises(ValueError):
+        vlm.model_inputs(processor, image, "", prompt=vlm.CROP_PROMPT)
+
+
+def test_a_small_crop_is_enlarged_to_the_processors_floor():
+    for w, h in ((90, 20), (640, 40), (12, 64), (300, 64)):
+        im = vlm.crop_image(np.zeros((h, w, 3), np.uint8))
+        assert im.size == vlm.model_size(*im.size) and im.size[0] * im.size[1] >= vlm.MIN_PIXELS
+        assert 64 <= vlm.visual_tokens(*im.size) <= 120
+        assert (im.size[0] > im.size[1]) == (w > h)          # the aspect kept: wide stays wide
+
+
+def test_the_crop_stream_draws_what_the_ctc_stream_draws(fake_piles, processor, load_script):
+    """For one seed, the crop arm's stream draws the CTC readers' records in
+    the order data.Stream draws them (which then sorts each pool by width),
+    and cuts the same view: the same draw, the same augmentation."""
+    from bestbefore.reader import data
+    train_vlm = load_script("train_vlm")
+    mix = data.Mix.for_arm(fake_piles, "all", visible_min=0.0)
+    ctc = data.Stream(fake_piles, mix, 1, 0.0, 7)
+    rng, envs = np.random.default_rng([7, 0]), {}
+    want = [ctc.sample(rng, envs) for _ in range(12)]
+    for env in envs.values():
+        env.close()
+    stream = train_vlm.Crops(fake_piles, mix, 0.0, 7, processor)
+    it = iter(stream)
+    got = [next(it) for _ in range(12)]
+    it.close()
+    assert [g["pile"] for g in got] == [p for _, _, p, _ in want]
+    for g, (view, text, _, _) in zip(got, want):
+        n = (g["labels"][0] == vlm.IGNORE).sum()
+        assert processor.tokenizer.decode(g["labels"][0, n:]) == text + "<|im_end|>"
+        assert g["image_grid_thw"][0].tolist()[1:] == [s // 16 for s in vlm.crop_image(view).size[::-1]]
+    # the same seed draws the same again; another seed, others
+    again = train_vlm.take(train_vlm.Crops(fake_piles, mix, 0.0, 7, processor), 12)
+    assert [a["input_ids"].tolist() for a in again] == [g["input_ids"].tolist() for g in got]
+    other = train_vlm.take(train_vlm.Crops(fake_piles, mix, 0.0, 8, processor), 12)
+    assert [a["input_ids"].tolist() for a in other] != [g["input_ids"].tolist() for g in got]
+
+
+def test_a_crop_batch_carries_each_crops_pile(fake_piles, processor, load_script):
+    from bestbefore.reader import data
+    train_vlm = load_script("train_vlm")
+    mix = data.Mix.for_arm(fake_piles, "all", visible_min=0.0)
+    batches = train_vlm.crop_loader(train_vlm.Crops(fake_piles, mix, 0.0, 0, processor), 4, 0,
+                                    processor.tokenizer.pad_token_id)
+    batch = next(iter(batches))
+    assert batch["piles"].shape == (4,) and batch["input_ids"].shape[0] == 4
+    assert set(batch) == {"input_ids", "attention_mask", "labels", "mm_token_type_ids", "pixel_values",
+                          "image_grid_thw", "piles"}
+
+
+def _read(text, score, k, seconds=1.0):
+    return {"text": text, "score": score, "k": k, "seconds": seconds}
+
+
+def test_two_reads_choose_as_choose_turn_does():
+    from bestbefore.reader import crop_scores
+    pairs = [[_read("2026 OF", 0.9, 0), _read("FO 2026/12", 0.4, 2)],      # the one that holds a date
+             [_read("12/2026", 0.5, 1), _read("12/2027", 0.8, 3)],         # both: the more confident
+             [_read("xx", 0.3, 0), _read("yy", 0.6, 2)],                   # neither: the more confident
+             [_read("ab", 0.5, 0), _read("cd", 0.5, 2)]]                   # a tie: the first
+    flat = [r for p in pairs for r in p]
+    chosen = vlm.choose_reads(flat, len(pairs))
+    for c, p in zip(chosen, pairs):
+        want = crop_scores.choose_turn(p)
+        assert (c["text"], c["k"]) == (want["text"], want["k"])
+        assert c["seconds"] == 2.0 and c["other"]["k"] != c["k"]
+    assert [c["k"] for c in chosen] == [2, 3, 2, 0]
+
+
+def test_each_crop_is_read_at_decision_14s_two_turns():
+    wide, tall = np.zeros((20, 90, 3), np.uint8), np.zeros((90, 20, 3), np.uint8)
+    turned = vlm.turned_views([wide, tall])
+    assert [(k, q) for k, q, _ in turned] == [(0, 0), (0, 2), (1, 1), (1, 3)]
+    assert [v.shape[:2] for _, _, v in turned] == [(20, 90), (20, 90), (20, 90), (20, 90)]
+
+
+def test_a_crops_confidence_is_its_least_sure_token():
+    r = vlm.crop_read("12/2027", [("1", 0.9), ("2", 0.99), ("/", 0.7), ("2", 0.95)], 0.5)
+    assert r["score"] == pytest.approx(0.7) and r["text"] == "12/2027"
+    assert vlm.crop_read("", [], 0.1)["score"] == 0.0           # an empty read: as a CTC read's
+
+
+def test_batched_transcriptions_read_as_one_at_a_time(tiny_model, processor):
+    """Left-padded batches give each crop the read it gets alone: the
+    checkpoints' reads (decision 17) don't depend on their neighbours."""
+    images = [vlm.crop_image(np.asarray(_image(i, size))) for i, size in
+              enumerate([(90, 20), (300, 40), (60, 60), (500, 30), (120, 24)])]
+    tiny_model.eval()
+    alone = [vlm.transcribe_with(tiny_model, processor, [im], max_new_tokens=5)[0] for im in images]
+    together = vlm.transcribe_with(tiny_model, processor, images, batch=3, max_new_tokens=5)
+    assert [a["text"] for a in alone] == [t["text"] for t in together]
+    for a, t in zip(alone, together):
+        assert [p for _, p in a["tokens"]] == pytest.approx([p for _, p in t["tokens"]], abs=1e-4)
+    assert processor.tokenizer.padding_side == "right"          # left as it was
+
+
+def test_llama_cpp_gets_the_same_crop_chat(processor):
+    hf = vlm.prompt_text(processor, vlm.CROP_PROMPT)
+    assert hf.replace("<|vision_start|><|image_pad|><|vision_end|>", vlm.MEDIA) == vlm.LLAMA_CROP_PROMPT
+
+
+def test_a_llama_crop_reply_reads_as_an_hf_read():
+    probs = [{"token": t, "logprob": float(np.log(p)), "id": 15} for t, p in
+             [("1", 0.9), ("2", 0.99), ("/", 0.6), ("2", 0.97), ("0", 0.99), ("2", 0.95), ("7", 0.8)]]
+    probs.append({"token": "", "logprob": float(np.log(0.3)), "id": 151645})     # b12017's turn's end
+    out = {"content": "12/2027", "completion_probabilities": probs,
+           "timings": {"prompt_n": 110, "prompt_ms": 300.0, "predicted_n": 8, "predicted_ms": 200.0}}
+    read = vlm.crop_reply(out, 0.6)
+    assert read["text"] == "12/2027" and len(read["tokens"]) == 7
+    assert read["score"] == pytest.approx(0.6) and read["prompt_tokens"] == 110 and read["seconds"] == 0.6
+
+
+def test_a_suite_splits_into_parts_that_cover_it_once(fake_piles, monkeypatch, load_script):
+    score_vlm = load_script("score_vlm")
+    monkeypatch.setattr(score_vlm, "crop_root", lambda: fake_piles)
+    whole = [c.key for c in score_vlm.suite_crops(fake_piles, "real-val")]
+    parts = [[c.key for c in score_vlm.suite_crops(fake_piles, "real-val", (k, 3))] for k in (1, 2, 3)]
+    assert sum(parts, []) == whole and len(whole) == 8 and [len(p) for p in parts] == [3, 3, 2]
+    assert score_vlm.layout("3x8") == (3, 8)
+
+
+class _FakeServer:
+    def __init__(self, name):
+        self.name, self.reads = name, 0
+
+    def transcribe(self, image):
+        import time
+        self.reads += 1
+        time.sleep(0.01)
+        return {"text": f"{len(image)}", "score": 0.5, "seconds": 0.01, "tokens": [], "prompt_tokens": 1}
+
+
+def test_reads_spread_over_servers_come_back_in_order(load_script):
+    score_vlm = load_script("score_vlm")
+    servers = score_vlm.Servers.__new__(score_vlm.Servers)
+    servers.servers, servers.count = [_FakeServer("a"), _FakeServer("b"), _FakeServer("c")], 3
+    views = [np.zeros((10 + i, 40, 3), np.uint8) for i in range(6)] + [np.zeros((50, 12, 3), np.uint8)]
+    reads = score_vlm.transcribe_views(servers, views)
+    assert [(r["crop"], r["k"]) for r in reads] == [(k, q) for k, q, _ in vlm.turned_views(views)]
+    assert all(s.reads > 0 for s in servers.servers) and sum(s.reads for s in servers.servers) == 14
+

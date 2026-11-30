@@ -1,6 +1,8 @@
 """S2's crop experiment, scored (docs/m3-date-reader.md, S2;
 experiments/m3-crop-reading/README.md): each crop's read in each
-configuration through the parser, against its truth.
+configuration through the parser, against its truth. And the crop suites'
+tallies (S7b on, `suite_row`, `suite_tally`): every reader on the same
+crops, the same counts.
 
 A configuration is a reader (rapidocr, ppocrv6), what runs (full: its own
 pipeline; alone: its recogniser on the crop as cut; turned: its recogniser
@@ -11,13 +13,15 @@ experiment's summarise.py and the tests all score alike.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+
+import numpy as np
 
 from .. import m3
 from ..samples import Expiry
 from ..scoring import OUTCOMES, score
 from ..store import parse_date, TAGS
-from . import crops, parse
+from . import crops, metrics, parse
 
 # The parser's patterns that only a crop's whole read allows (parse._whole).
 WHOLE_READ = ("MM.YY", "MON.YY", "DDMMYY", "MM.YY-MM.YY")
@@ -69,19 +73,21 @@ def the_read(crop: dict, reads: dict, reader: str, mode: str, pad: float) -> dic
     return {**chosen, "ms": sum(r["ms"] for r in both)}
 
 
-def score_rows(crop_records: list[dict], reads: Iterable[dict]) -> list[dict]:
+def score_rows(crop_records: list[dict], reads: Iterable[dict], readers: Sequence[str] = m3.CROP_READERS,
+               modes: Sequence[str] = m3.CROP_MODES, pads: Sequence[float] = m3.PADS) -> list[dict]:
     """One row per crop and configuration: the read, the parser's dates, the
     outcome against the truth (None when the truth gives no date) and, for
-    real-val, whether the text is exact."""
+    real-val, whether the text is exact. By default S2's 18 configurations;
+    a reader added later (the VLM's crop arm, S7b) names its own."""
     by_crop: dict[str, dict] = {}
     for r in reads:
         by_crop.setdefault(r["key"], {})[(r["reader"], r["mode"], r["pad"], r["k"])] = r
     rows = []
     for c in crop_records:
         truth, whole = truth_of(c)
-        for reader in m3.CROP_READERS:
-            for mode in m3.CROP_MODES:
-                for pad in m3.PADS:
+        for reader in readers:
+            for mode in modes:
+                for pad in pads:
                     read = the_read(c, by_crop[c["key"]], reader, mode, pad)
                     found = parse.read_dates(read["text"])
                     date = parse.crop_date(found)
@@ -140,3 +146,74 @@ def group_order(groups: Iterable[str]) -> list[str]:
              *(f"tag:{t}" for t in TAGS), "shape:wide", "shape:tall", "label:expiry", "label:mfg"]
     groups = set(groups)
     return [g for g in order if g in groups] + sorted(groups - set(order))
+
+
+# --- The crop suites (S7b on; S10's CTC readers the same) -----------------------------------
+
+def suite_row(suite: str, crop, read: dict, shape: str) -> dict:
+    """One crop of a suite (a shards.Crop) and the read decision 14 kept:
+    exact text and character error rate (metrics: case, spaces and
+    characters outside the set folded, decision 10), the parser's date
+    against the crop's own parts (None when it has none: an `other` store
+    date, a real-val text that gives no date), and whether the read was
+    taken the right way up (its turn k against the crop's tags["upright"])."""
+    truth = Expiry(*crop.parts) if crop.parts else None
+    found = parse.read_dates(read["text"])
+    date = parse.crop_date(found)
+    return {"key": crop.key, "suite": suite, "shape": shape, "cls": crop.cls, "role": crop.role,
+            "stratum": crop.tags.get("stratum"), "tag": crop.tags.get("tag"), "upright": crop.tags.get("upright", 0),
+            "k": read["k"], "text": read["text"], "truth_text": crop.text, "score": read["score"],
+            "seconds": read["seconds"], "exact": metrics.exact(read["text"], crop.text),
+            "cer": metrics.cer(read["text"], crop.text), "dates": len(found), "date": str(date) if date else None,
+            "truth": str(truth) if truth else None, "outcome": score(truth, date) if truth else None}
+
+
+def suite_groups(row: dict) -> list[str]:
+    """The groups a suite row counts in: all, its stratum (synth-val,
+    synth-val-v2), its tag (store), wide or tall."""
+    out = ["all", f"shape:{row['shape']}"]
+    if row["stratum"]:
+        out.append(f"stratum:{row['stratum']}")
+    if row["tag"]:
+        out.append(f"tag:{row['tag']}")
+    return out
+
+
+def suite_tally(rows: Iterable[dict]) -> dict[str, dict]:
+    """group -> {n, exact, cer (mean), right, wrong, none, no_truth,
+    upright (reads taken the right way up), seconds (a crop, both reads)}."""
+    acc: dict[str, dict] = {}
+    for r in rows:
+        for g in suite_groups(r):
+            a = acc.setdefault(g, {"n": 0, "exact": 0, "cer": [], **{o: 0 for o in OUTCOMES}, "no_truth": 0,
+                                   "upright": 0, "seconds": []})
+            a["n"] += 1
+            a["exact"] += bool(r["exact"])
+            a["cer"].append(r["cer"])
+            if r["outcome"] is None:
+                a["no_truth"] += 1
+            else:
+                a[r["outcome"]] += 1
+            a["upright"] += r["k"] == r["upright"]
+            a["seconds"].append(r["seconds"])
+    out = {}
+    for g in sorted(acc, key=lambda g: (g != "all", g)):
+        a = acc[g]
+        out[g] = {**a, "cer": round(float(np.mean(a["cer"])), 4), "seconds": round(float(np.mean(a["seconds"])), 3)}
+    return out
+
+
+def merge_tallies(tallies: Sequence[dict[str, dict]]) -> dict[str, dict]:
+    """Tallies of a suite's parts as one: counts summed, the CER and the
+    seconds averaged with each part's crops as weights."""
+    acc: dict[str, dict] = {}
+    for t in tallies:
+        for g, a in t.items():
+            m = acc.setdefault(g, {k: 0 for k in a})
+            for k, v in a.items():
+                m[k] += v * a["n"] if k in ("cer", "seconds") else v
+    out = {}
+    for g in sorted(acc, key=lambda g: (g != "all", g)):
+        m = acc[g]
+        out[g] = {**m, "cer": round(m["cer"] / m["n"], 4), "seconds": round(m["seconds"] / m["n"], 3)}
+    return out

@@ -116,8 +116,10 @@ PILE_WEIGHT = {"expdate-real": 10.0, "expdate-synth": 20.0, "gen": 69.5, "store"
 ARMS = {"exp": ("expdate-real", "expdate-synth"),
         "exp+gen": ("expdate-real", "expdate-synth", "gen"),
         "all": ("expdate-real", "expdate-synth", "gen", "store")}
-BUDGET = {"crnn": 10_000_000, "ppocrv6": 2_000_000}     # crops seen per run
+BUDGET = {"crnn": 10_000_000, "ppocrv6": 2_000_000, "vlm-crop": 100_000}     # crops seen per run
 EVALS = 20                     # checkpoints scored per run (every 5%), decision 17
+VLM_EVALS = 5                  # the VLM's crop arm: every 20% (decisions 17, 23)
+VLM_ARMS = ("photo", "crop")   # decision 23; one adapter each (decision 24)
 CHECKPOINT_SUITES = ("real-val", "synth-val-v2")        # decision 17: pooled exact text
 # S5: training crops (piles.VISIBILITY_FILTERED) whose visibility
 # (reader/data.py) is under this are never drawn. Set by eye with the owner
