@@ -921,18 +921,20 @@ src/bestbefore/
     parse.py          M3's parser on dates.py, roles inside a read, shelf life
     roles.py          beside(), choose_expiry(), the strip
     pipeline.py       photo -> expiry, with its trace
-    vlm.py            prompt, targets, examples, answers, the llama.cpp client
+    vlm.py            prompt, targets, examples, answers, the llama.cpp client (S7;
+                      scripts/score_vlm.py reads with it, tests/test_vlm.py)
   store.py            TEXT_SHA256; store_train.py: text.json's export
 scripts/
   export_store_text.py, crop_experiment.py, make_crops.py, crop_sheet.py,
   propose_store_text.py, import_store_text.py, train_reader.py, export_reader.py,
-  score_reader.py, make_vlm_set.py, train_vlm.py, vlm_gguf.sh, score_pipeline.py,
-  m3_chain.py, m3_report.py
+  score_reader.py, make_vlm_set.py, train_vlm.py, vlm_gguf.sh, score_vlm.py,
+  score_pipeline.py, m3_chain.py, m3_report.py
   changed: run_baseline.py (store-v2, v3-val), sets.py (store-v2, store-val, crop suites),
   pull_cluster_results.sh (m3 runs, never crops or weights)
 slurm/
   m3_gpu.sbatch, m3_chain.sh, m3_cpu.sbatch (one CPU script, a task per argument:
-  crop experiment, crops, visibility, smoke, route checks, GGUF, end to end, ExpDate test)
+  crop experiment, crops, visibility, smoke, route checks, the VLM set, GGUF, the VLM
+  smoke and validation, end to end, ExpDate test)
 tests/
   test_reader_charset.py, test_reader_crops.py, test_reader_shards.py, test_reader_data.py,
   test_ctc.py (the decoder's spec), test_reader_metrics.py, test_crnn.py,
@@ -2093,7 +2095,11 @@ which the layout doesn't name; three CPU tasks, `vlm-set`, `vlm-gguf` and
 training loop, which the slice didn't ask for, so that a trained adapter,
 not only the untrained model, is shown to reach llama.cpp; and four `fix:`
 commits, each for something a job found (below), and a fifth on
-2026-11-30 (`26dd923`, the set's kinds read in parallel). `negative-mfg` holds 573
+2026-11-30 (`26dd923`, the set's kinds read in parallel). The record came
+in four `docs:` commits as the jobs ended (`8e5181f`, `43eee59`,
+`7fa90ed`, `6cb9eb0`) and a fifth that checked it against the jobs' own
+files and corrected it; CLAUDE.md's facts came in two (`4fc7356`,
+`8d65d94`). `negative-mfg` holds 573
 examples, not the table's 1,000, and `expdate-real` 1,792, not 1,874.
 
 Before the code:
@@ -2110,12 +2116,12 @@ Before the code:
   conversion on the login node failed only on `import sentencepiece`
   (on a Qwen model `conversion/qwen.py` tries a SentencePiece vocabulary
   first and falls back to BPE only on `FileNotFoundError`, not on a
-  missing module). **sentencepiece 0.2.3 went into the main venv** by the
-  constraints method: 1 package added, nothing moved, `pip check` clean
-  (records in `~/bestbefore-data/env/m3-s7/`); the `vlm` extra pins it. The
-  conversion then took 10 s, and its tokenizer metadata equals the
-  official GGUF's: tokens, merges, token types, pre-tokenizer, chat
-  template, special ids. **No separate venv was needed.** The converter
+  missing module; that try took 10 s). **sentencepiece 0.2.3 went into the
+  main venv** by the constraints method: 1 package added, nothing moved,
+  `pip check` clean (records in `~/bestbefore-data/env/m3-s7/`); the `vlm`
+  extra pins it. The vocabulary-only conversion then passed, and its
+  tokenizer metadata equals the official GGUF's: tokens, merges, token
+  types, pre-tokenizer, chat template, special ids. **No separate venv was needed.** The converter
   takes its `gguf` package from the tree's `gguf-py`.
 - **The laptop's venv** got peft 0.21.2 and accelerate 1.15.0 (the
   cluster's), the same way: 2 added, nothing moved. Qwen's processor and
@@ -2152,8 +2158,8 @@ What the set needed (`reader/vlm.py`):
   and day with no year. 26 real-train dates (24 photos), 5 real-val (1
   that parses) and about 1,585 synth.
 - **A photo is also dropped** when a date doesn't parse, when two dates
-  take one role, or when the mfg comes after the expiry (synth's dates are
-  random: 111 such photos).
+  take one role, or when the mfg comes after the expiry (3 real-train
+  photos, 111 synth).
 - **The store's answers match the frozen labels on all 114 exported
   photos** (a test, laptop only: it needs the names): training 64 printed
   expiries, 8 derived (mfg plus the boxed shelf life), 8 none, exactly the
@@ -2210,13 +2216,15 @@ chosen).
 **The smoke** (job `74164`, `cn1`, 24 CPUs, float32, 22 threads, 2 loader
 workers, at `3bee8d2`; 4 min 48 s in all):
 
-- **The loop learns:** 6 steps of 2 examples (lr 1e-4 after one warmup
-  step); the training loss 1.206, 0.901, 0.764, 0.680, 0.603, 0.510; the
-  loss on 8 examples held apart **0.665 before, 0.152 after**. 64 tokens a
-  second (0.13 examples a second), the loader waiting under 1% of the time.
-  Its 2 photos of each validation set, answered by the HF model in the loop:
-  plain JSON already, no code fence (the untrained model fences every
-  answer); 5.5 s a real-val photo, 8.6 s a store-val one.
+- **The loop learns:** 6 steps of 2 examples, the lr 1e-4 for two steps
+  (one of warmup), then down the cosine to 1e-5; the training loss a step
+  1.206, 0.595, 0.490, 0.428, 0.296, 0.041 (the job's log prints their
+  running mean); the loss on 8 examples held apart **0.665 before, 0.152
+  after**. 64 tokens a second (0.13 examples a second), the loader waiting
+  under 1% of the time. Its 2 photos of each validation set, answered by
+  the HF model in the loop: all 4 plain JSON, no code fence (the untrained
+  model fences every answer), one store answer still in the printed form
+  (`03-03-2027`); 5.5 s a real-val photo, 8.6 s a store-val one.
 - **A trained adapter takes the same path:** merged in float32 and saved
   in bf16 in 6 s, converted (Q8_0 in 21 s, the projector in 5 s; the
   untrained model's Q8_0 took 174 s, its bf16 16 s).
@@ -2224,11 +2232,11 @@ workers, at `3bee8d2`; 4 min 48 s in all):
   differ** (attention q, k, v, output and the MLP's gate, up and down, in
   each of 28 layers; by at most 0.0062), the other 114 are byte-identical,
   and so are all 316 of the projector's (the vision tower frozen). The
-  merged GGUF lacks 4 name keys the base's README gave the first
-  (`general.basename`, `finetune`, `license`, `tags`).
+  merged GGUF lacks the 4 keys the untrained conversion took from the
+  base's README (`general.basename`, `finetune`, `license`, `tags`).
 - **The merged HF model and its GGUF wrote the same text on 4 of 4
   real-val photos**, the expiry's confidence within 0.039; 4.6 s a photo
-  for the HF model in float32, 6.7 s for llama.cpp (4.8 to 13.9 s).
+  for the HF model in float32, 6.7 s for llama.cpp (3.4 to 13.9 s).
 
 **The GGUF path on the untrained model:**
 
@@ -2243,7 +2251,16 @@ workers, at `3bee8d2`; 4 min 48 s in all):
   prompt is ASCII). Ours is 288 bytes larger, its projector 160. So ours
   and the official GGUF must answer alike; the photos check the rest.
 - Converted on `cn1` (job `74161`, beside the set's job): Q8_0 in 174 s,
-  bf16 in 16 s, the projector in 5 s.
+  bf16 in 16 s, the projector in 5 s, into
+  `$CHECKPOINT_DIR/m3/vlm-gguf/untrained/` (its `made.txt` names the
+  source and llama.cpp's commit). Their SHA-256s, the files S11 and S13
+  read the untrained model from (the laptop's copies match):
+
+  | File | Bytes | SHA-256 |
+  |---|---:|---|
+  | `model-q8_0.gguf` | 1,834,427,712 | `860335f4b3539348e277d39f8edef2fcfb6fdba3cc3802e78daff921e30acb92` |
+  | `mmproj-f16.gguf` | 819,395,008 | `345222c3395f1df3ca66f55c8ecf193a9cc8d54a4a351cbdb65dbf30946b80dd` |
+  | `model-bf16.gguf` (diagnosis only) | 3,447,350,592 | `9b5388788bbd3c4815c8f89f0f025a925aa307a83d0a1920c81af5ed96c65984` |
 - **The 50 real-val photos** (a sample fixed by seed 0), each read by the
   HF model in float32, the official GGUF, ours and ours in bf16 (job
   `74163`, `3bee8d2`, 22:04 to 22:28 on `cn1` beside the smoke; job `74161`
@@ -2299,23 +2316,23 @@ store-val photo, greedy, each field scored against its answer
 store answers in an owner-only folder under `$CHECKPOINT_DIR/m3/vlm/`,
 counts in `results/runs/20261123-222732-m3-vlm-val-untrained`.
 
-| Set | Photos (with an answer) | Expiry right / wrong / none | No expiry in view: null / claimed | Mfg right / wrong / none / claimed | Seconds a photo (mean, max) |
+| Set | Photos (with an answer) | Expiry right / wrong / none | No expiry in view: null / claimed | Mfg right / wrong / none; none in view: null / claimed | Seconds a photo (mean, max) |
 |---|---:|---:|---:|---:|---:|
-| real-val | 165 (158) | **124 / 9 / 24** | 0 / 1 | 9 / 1 / 4 / 103 | 7.0, 14.5 |
-| store-val | 34 (34) | **10 / 9 / 11** | 3 / 1 | 16 / 5 / 10 / 3 | 12.2, 14.7 |
+| real-val | 165 (158) | **124 / 9 / 24** | 0 / 1 | 9 / 1 / 4; 41 / 103 | 7.0, 14.5 |
+| store-val | 34 (34) | **10 / 9 / 11** | 3 / 1 | 16 / 5 / 10; 0 / 3 | 12.2, 14.7 |
 | of which v1-val | 29 | 10 / 7 / 8 | 3 / 1 | | |
 | of which v3-val | 5 | 0 / 2 / 3 | | | |
 
 store-val's expiry by tag (right / wrong / none): clean 3 / 3 / 7 (13),
 small print 3 / 3 / 1 (7), sideways 2 / 3 / 2 (7), dot-matrix 2 / 0 / 1 (3);
 `other-face` 4: 3 null, 1 claimed. On v1-val's 25 the bar is A 21 / 2 / 2
-and B 20 / 2 / 3 (M0): **the untrained VLM is far below both, with three
-times their wrong reads.** What it does wrong, photo by photo:
+and B 20 / 2 / 3 (M0): **the untrained VLM is far below both, with 7
+wrong reads against their 2.** What it does wrong, photo by photo:
 
 - **It names the manufacture date as the expiry:** 8 of store-val's 9 wrong
-  reads (from 6 pack designs, one of them 4 times; the 9th a date the photo
-  doesn't hold), and 2 more answers that would be wrong had they been
-  written as dates. The derived photo got its mfg date as the expiry: no
+  reads (the 9 from 6 pack designs, one of them 4 times; the 9th
+  `2024-04-01` for `2027-10`), and 2 more answers that would be wrong had
+  they been written as dates. The derived photo got its mfg date as the expiry: no
   shelf life worked out. "What we expect" foresaw this ("calls an mfg the
   expiry").
 - **It copies the print instead of writing YYYY-MM-DD:** 10 of store-val's
@@ -2326,15 +2343,18 @@ times their wrong reads.** What it does wrong, photo by photo:
   real-val's 23 are the expiry's digits, the rest the mfg's. Every one of the
   199 answers came inside a code fence; the smoke's 6 steps had already
   taught plain JSON.
-- **It copies the expiry into `mfg`** on 103 of real-val's photos with no
-  mfg beside a prod mark, and **invents a date on `other-face` photos**:
+- **It gives an mfg date where none is in view:** on 103 of real-val's
+  144 photos with no mfg beside a prod mark (on 89 of them the expiry
+  copied), and **invents a date on `other-face` photos**:
   `2024-04-01` as the mfg on 3 of the 4 (on one of them an expiry,
   2025-04-01, too).
-- **Its real-val misreads are small:** of the 9 wrong, 5 have the right
-  month and a wrong day, 1 a wrong year (2024 for 2021), 3 another date.
-- **Its confidence separates:** the expiry's least-sure digit (decision 15)
-  has a median of 1.00 on the 134 right reads with a confidence and 0.76 on
-  the 18 wrong ones (as low as 0.18), so R4 has something to work with.
+- **Its real-val wrong reads:** of the 9, 5 have the right month and a
+  wrong day, 1 a wrong year (2024 for 2021: the kind that marks a batch
+  expired), 3 another date.
+- **Its confidence separates:** over both sets, the expiry's least-sure
+  digit (decision 15) has a median of 1.00 on the 134 right reads with a
+  confidence and 0.76 on the 18 wrong ones (as low as 0.18), so R4 has
+  something to work with.
 - llama-server's resident memory reached 13.4 GiB on real-val and 10.4 on
   store-val by `ps` (10.6 to 12.2 in the comparison): the 32 GB asked is
   enough. Prompts held 370 to 1,932 tokens (store-val's 1,482 at least),
@@ -2384,7 +2404,16 @@ kinds). The whole suite on the login node at `e937f32`, niced: **1,209
 passed, 18 skipped** in 6 min 16 s (the store-label test skips there: it
 needs the photos' names); again on 2026-11-30 at `e7d7ba2` (S7's fixes and
 M2c's commits since): **1,239 passed, 24 skipped** in 9 min 5 s, beside the
-slow read above. The fifth fix's tests pass on the laptop.
+slow read above. The fifth fix's tests pass on the laptop and the login
+node.
+
+Records: every run record above (counts and real-val keys only, no store
+photo) was fetched from the cluster into the laptop's `results/runs/`
+(`20261123-*-m3-vlm-*`), beside the laptop's own trials and Metal runs;
+per-photo store answers stay in owner-only folders under
+`$CHECKPOINT_DIR/m3/vlm/` on the cluster; the environment's records
+(freezes, constraints, test logs, the kinds timing) in
+`~/bestbefore-data/env/m3-s7/`.
 
 **The set's store examples by eye** (2026-11-30): a sheet of 4 numbered
 store photos in their 4 turns, drawn from the cluster's set into owner-only
@@ -2561,7 +2590,7 @@ src/bestbefore/    m3.py, m3_results.py, reader/ (charset, crops, shards, piles,
 scripts/           export_store_text.py, crop_experiment.py, make_crops.py, crop_sheet.py,
                    propose_store_text.py, import_store_text.py, train_reader.py,
                    export_reader.py, score_reader.py, make_vlm_set.py, train_vlm.py,
-                   vlm_gguf.sh, score_pipeline.py, m3_chain.py, m3_report.py;
+                   vlm_gguf.sh, score_vlm.py, score_pipeline.py, m3_chain.py, m3_report.py;
                    changed: run_baseline.py, pull_cluster_results.sh
 slurm/             m3_gpu.sbatch, m3_chain.sh, m3_cpu.sbatch
 experiments/       m3-crop-reading/, m3-crnn-data/, m3-ppocrv6/, m3-vlm/, m3-pipeline/
@@ -2581,9 +2610,13 @@ results/           m3_reader.md (committed; runs/ is not)
   flat). store-val judges; crop sheets are looked at.
 - **PP-OCRv6's fine-tuning route.** Proved in S6 before any GPU time.
 - **The fine-tuned VLM may not convert to GGUF.** Proved on the untrained
-  model in S7; the fallback is the owner's choice, written before v2.
+  model in S7; the fallback is the owner's choice, written before v2. S7's
+  CPU smoke also converted a trained adapter, merged: exactly the 196
+  tensors LoRA trains moved, and its GGUF wrote its HF model's text on 4 of
+  4 photos.
 - **The VLM invents dates** on photos without one. Negatives in training;
-  `other-face` reported apart.
+  `other-face` reported apart. S7: the untrained model gave an mfg date on
+  3 of store-val's 4 `other-face` photos.
 - **Misread digits** (`8`/`3`/`6`/`0`, `1`/`7`) make wrong dates. The
   least-sure-character confidence and R4's cap; a date grammar in the
   decoder is in Later.
