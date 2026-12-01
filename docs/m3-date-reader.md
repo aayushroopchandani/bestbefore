@@ -37,7 +37,8 @@ photo that has one, right or wrong: real-val 140 / 17 / 0, store-val
 (roles, the strip and the pipeline: the plan's role measure reproduced;
 with true reads the rules answer 62 / 0 / 2 on the 64 training photos
 that print an expiry and claim nothing on the 8 that show none; the strip
-as decision 12 sets it holds an estimated 4 of the 8 derived phrases;
+at decision 12's 12 heights held an estimated 4 of the 8 derived phrases,
+so the owner lengthened it to 24, which holds 7, none wrong;
 `score_pipeline.py` ready for S12). Next: S9. M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
@@ -441,11 +442,16 @@ before; **(changes X)** a departure from an earlier decision.
     model goes to Later.
 12. **(new) The shelf-life strip.** When no expiry comes out but an mfg
     date was read and a `due` word has no date after it, the strip after
-    that word (on its line, 12 times its height long) is read; a phrase
+    that word (on its line, 24 times its height long) is read; a phrase
     like `24 months from Mfg.` or `1 Year from Mfg. Dt.` plus the mfg date
     gives the expiry. Kept only by R5. 8 of v2's 74 expiries (and 8 of the
     72 in training) are derived: without the strip the CTC pipeline
-    answers none on all of them, honestly but without credit.
+    answers none on all of them, honestly but without credit. **(Changed
+    2026-12-01 by the owner, after S8: 12 heights → 24.)** S8 found 12
+    heights held an estimated 4 of the 8 derived training phrases, one
+    design's `… 24 MONTHS FROM DATE OF MANUFACTURE` cut short; 24 holds 7,
+    none wrong (S8's record). The cost: a strip about 17 times as wide as
+    high, which the CRNN squeezes past 10:1 and PP-OCRv6 doesn't.
 13. **(new) A plausibility check, fixed now, not tuned:** an expiry more
     than 24 months before the photo's month, or more than 120 months after
     it, is dropped as a candidate. The photo's month comes from its EXIF
@@ -711,7 +717,7 @@ def choose_expiry(dates: Sequence[Read], month: str | None) -> tuple[Expiry | No
     table of where photos were lost)."""
 
 def life_strip(due: Box, image) -> Box:
-    """The strip after a due word on its line: 12 heights long, 1.4 high, clipped."""
+    """The strip after a due word on its line: 24 heights long (decision 12, changed in S8), 1.4 high, clipped."""
 ```
 
 ---
@@ -3224,12 +3230,15 @@ window leaves the next date, claimed if it has no role and isn't alone
 the cluster (nothing pulled, nothing run) and the whole test suite (the
 laptop ran the reader-related files only).
 
-**For the owner:** decision 12's strip is too short for one design's
-phrase. Lengthening it to 24 due-word heights (or 20) holds 7 of the 8
-derived training phrases by the estimate, none wrong, against 4 now; it
-costs a longer crop (24 × 1.4 is about 17:1; the CRNN squeezes past 10:1,
-PP-OCRv6 doesn't). A change to decision 12, so it waits for the owner;
-R5 then judges the strip on store-val in S12.
+**Decided by the owner, after the record (2026-12-01): the strip is 24
+due-word heights long** (`roles.STRIP_LENGTH`; decision 12 changed). At 12
+it was too short for one design's phrase. 24 (or 20) holds 7 of the 8
+derived training phrases by the estimate, none wrong, against 4; 24 leaves
+room for a longer phrase on unseen packs. It costs a longer crop (24 × 1.4
+is about 17:1; the CRNN squeezes past 10:1, PP-OCRv6 doesn't). With it,
+the rules' upper bound on the derived training photos is 7 / 0 / 1, the 1
+the tilted phrase (`experiments/m3-pipeline/README.md`, re-printed). R5
+still judges whether the strip stays, on store-val in S12.
 
 ### S9. The chain and the rules · laptop · *releases the GPU job*
 
