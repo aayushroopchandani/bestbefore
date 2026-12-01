@@ -66,7 +66,11 @@ def nearest(date: XYXY, keywords: Sequence, turn: int = 0) -> Near | None:
     if there is none, the nearest just above it (horizontal overlap at least
     ABOVE_OVERLAP of the smaller width, the gap at most ABOVE_GAP heights,
     the same overlap allowed). A word to the right of a date or below it
-    belongs to something else. Code boxes never give a role."""
+    belongs to something else. Code boxes never give a role. Two keywords
+    at exactly the same gap tie, and the one given first wins. That happens
+    on hand-drawn label columns sharing one right edge (3 training boxes,
+    S8); the plan's scratch script gave such ties to the due word, which
+    experiments/m3-pipeline/measure_roles.py does to reproduce it."""
     x1, y1, x2, y2 = upright(date, turn)
     h, w = y2 - y1, x2 - x1
     if h <= 0 or w <= 0:

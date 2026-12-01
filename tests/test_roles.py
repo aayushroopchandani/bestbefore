@@ -65,6 +65,21 @@ def test_the_nearest_keyword_to_the_left_wins():
     assert near.index == 1 and near.side == "left" and near.gap == pytest.approx(0.5)
 
 
+def test_a_tie_goes_to_the_keyword_given_first():
+    """A hand-drawn label column: MFG: and EXP: share one right edge and the
+    date sits half a line off them, on both lines. Exactly equal gaps go to
+    the first keyword given (the plan's scratch script gave them to the due
+    word: S8, 3 such boxes on the training photos). A word a hair nearer
+    wins whatever the order."""
+    date = (100, 10, 220, 30)
+    prod, due = kw("prod", 40, 0, 90, 20), kw("due", 40, 20, 90, 40)
+    assert roles.nearest(date, [prod, due]).gap == roles.nearest(date, [due, prod]).gap
+    assert roles.beside(date, [prod, due]) == "mfg"
+    assert roles.beside(date, [due, prod]) == "expiry"
+    nearer = kw("due", 40, 20, 90.5, 40)
+    assert roles.beside(date, [prod, nearer]) == roles.beside(date, [nearer, prod]) == "expiry"
+
+
 def test_a_keyword_to_the_right_is_the_next_dates_not_this_ones():
     """Only on the date's own side: a word after a date belongs to what follows it."""
     d1, due, d2 = (0, 0, 80, 20), kw("due", 90, 0, 130, 20), (140, 0, 220, 20)
