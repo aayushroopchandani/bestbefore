@@ -200,8 +200,13 @@ def choose_expiry(found: Sequence[Dated], month: str | None) -> Choice:
 
 # --- The shelf-life strip (decision 12) -------------------------------------------------
 
-STRIP_LENGTH = 12.0     # the strip after a due word: this many of its heights long,
-STRIP_HEIGHT = 1.4      # and this many high, about its centre line
+# The strip after a due word: STRIP_LENGTH of its heights long, STRIP_HEIGHT
+# high about its centre line. Decision 12 said 12 heights; the owner made it
+# 24 after S8 (2026-12-01): one design's "... 24 MONTHS FROM DATE OF
+# MANUFACTURE" runs 15 to 23 heights past its word, and 24 holds 7 of the 8
+# derived training phrases, none wrong, where 12 held 4.
+STRIP_LENGTH = 24.0
+STRIP_HEIGHT = 1.4
 
 
 def life_strip(due: XYXY, size: tuple[int, int], turn: int = 0) -> XYXY | None:

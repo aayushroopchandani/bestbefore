@@ -23,7 +23,7 @@ counts only: no photo name, no photo number, no text.
    true boxes and true reads (S4's text and turn), by what the photo shows.
 4. The "other" dates on the training photos with no expiry.
 5. The shelf-life strip (decision 12) on the photos that print a shelf life.
-6. A what-if: the strip longer than decision 12's (not a setting).
+6. A what-if: the strip at other lengths (12 as planned, 24 as set).
 """
 from __future__ import annotations
 
@@ -351,20 +351,20 @@ WHAT_IF_LENGTHS = (12.0, 16.0, 20.0, 24.0)
 
 
 def strip_lengths(train: list) -> str:
-    """A what-if, not a setting: the derived training photos with the strip
-    longer than decision 12's, read as estimated. roles.STRIP_LENGTH is
-    put back afterwards."""
+    """A what-if: the derived training photos with the strip at other
+    lengths, read as estimated (S8's evidence for the owner's change to
+    decision 12, 12 heights to 24). roles.STRIP_LENGTH is put back afterwards."""
     kept, rows = roles.STRIP_LENGTH, []
     try:
         for length in WHAT_IF_LENGTHS:
             roles.STRIP_LENGTH = length
             c = Counter(r["score"] for p in train if (r := rules_on(p))["how"] == "derived")
-            rows.append([f"{length:g}" + (" (decision 12)" if length == kept else ""),
-                         c["right"], c["wrong"], c["none"]])
+            label = " (set: the owner's, after S8)" if length == kept else " (decision 12 as planned)" if length == 12 else ""
+            rows.append([f"{length:g}{label}", c["right"], c["wrong"], c["none"]])
     finally:
         roles.STRIP_LENGTH = kept
     return "\n\n".join([
-        "### 6. What if the strip were longer (a what-if on the derived training photos, not a setting)",
+        "### 6. The strip at other lengths (a what-if on the derived training photos)",
         table(["strip length (due-word heights)", "right", "wrong", "none"], rows)])
 
 

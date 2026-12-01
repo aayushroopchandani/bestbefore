@@ -115,7 +115,7 @@ Each photo's true date boxes, S4's text as the read, S4's turn; `choose_expiry` 
 | the photo shows | photos | no EXIF month | the rules alone: right / wrong / none | with the strip: right / wrong / none | why (with the strip) |
 |---|---:|---:|---:|---:|---:|
 | expiry printed | 64 | 25 | 62 / 0 / 2 | 62 / 0 / 2 | latest 62, mfg 2 |
-| derived (mfg and a shelf life) | 8 | 3 | 0 / 0 / 8 | 4 / 0 / 4 | derived 4, mfg 4 |
+| derived (mfg and a shelf life) | 8 | 3 | 0 / 0 / 8 | 7 / 0 / 1 | derived 7, mfg 1 |
 | other-face, a date shown | 4 | 1 | 0 claimed | 0 claimed | mfg 4 |
 | no date shown | 4 | 3 | 0 claimed | 0 claimed | no date 4 |
 
@@ -125,35 +125,36 @@ Dates the window saw: dropped: mfg 5, dropped: other_date 2, kept 98, on photos 
 
 | other date | against the mfg date | its role | the photo, with the strip | dates |
 |---|---:|---:|---:|---:|
-| added by M2b's review | after the mfg date | role mfg | photo answered mfg (none) | 1 |
+| added by M2b's review | after the mfg date | role mfg | photo answered derived (right) | 1 |
 | added by M2b's review | the mfg date's own value | role mfg | photo answered mfg | 1 |
-| the plan's (frozen labels) | after the mfg date | role mfg | photo answered mfg (none) | 3 |
+| the plan's (frozen labels) | after the mfg date | role mfg | photo answered derived (right) | 2 |
+| the plan's (frozen labels) | after the mfg date | role mfg | photo answered mfg (none) | 1 |
 | the plan's (frozen labels) | the mfg date's own value | role mfg | photo answered mfg | 1 |
 
 ### 5. The shelf-life strip on the training photos that print a shelf life
 
-The strip: from the free due word's right edge, 12 of its heights long, 1.4 high. Distances in that word's heights, past its right edge (the nearest free due word's): where the phrase box ends, where the part the parser needs ends (estimated from the characters' share of the phrase), and the phrase box's height.
+The strip: from the free due word's right edge, 24 of its heights long, 1.4 high. Distances in that word's heights, past its right edge (the nearest free due word's): where the phrase box ends, where the part the parser needs ends (estimated from the characters' share of the phrase), and the phrase box's height.
 
 | the photo's expiry | free due words | the rules said | phrase ends | parser's part ends | phrase height | the strip holds (estimate) | with the strip |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | derived | 1 | mfg | 10.0 | 10.0 | 2.26 | cut short | none |
 | derived | 1 | mfg | 10.9 | 8.0 | 0.76 | the phrase's shelf life | right |
 | derived | 1 | mfg | 13.4 | 9.7 | 0.88 | the phrase's shelf life | right |
-| derived | 1 | mfg | 14.8 | 14.8 | 0.77 | cut short | none |
-| derived | 1 | mfg | 17.5 | 17.5 | 1.15 | cut short | none |
-| derived | 1 | mfg | 23.3 | 23.3 | 1.78 | cut short | none |
+| derived | 1 | mfg | 14.8 | 14.8 | 0.77 | the phrase's shelf life | right |
+| derived | 1 | mfg | 17.5 | 17.5 | 1.15 | the phrase's shelf life | right |
+| derived | 1 | mfg | 23.3 | 23.3 | 1.78 | the phrase's shelf life | right |
 | derived | 1 | past | 5.7 | 4.5 | 1.23 | the phrase's shelf life | right |
 | derived | 1 | past | 6.3 | 4.9 | 1.39 | the phrase's shelf life | right |
 | none | 1 | no date | 5.7 | 4.3 | 0.97 | no strip read | - |
 
-### 6. What if the strip were longer (a what-if on the derived training photos, not a setting)
+### 6. The strip at other lengths (a what-if on the derived training photos)
 
 | strip length (due-word heights) | right | wrong | none |
 |---|---:|---:|---:|
-| 12 (decision 12) | 4 | 0 | 4 |
+| 12 (decision 12 as planned) | 4 | 0 | 4 |
 | 16 | 6 | 0 | 2 |
 | 20 | 7 | 0 | 1 |
-| 24 | 7 | 0 | 1 |
+| 24 (set: the owner's, after S8) | 7 | 0 | 1 |
 
 ## What it shows
 
@@ -193,25 +194,30 @@ The strip: from the free due word's right edge, 12 of its heights long, 1.4 high
   role from a `prod` word beside them, so the veto holds and no photo
   claims one. Without that role, the 4 photos with an import date would
   answer it.
-- **The strip, as decision 12 sets it, holds 4 of the 8 derived phrases**
-  (estimated). The other 4 are one design, whose `BEST BEFORE 24 MONTHS FROM
-  DATE OF MANUFACTURE` runs 14.8 to 23.3 of its due word's heights (3) or
-  rises on a tilt across 2.26 heights (1). Longer strips would hold 6 (16
-  heights) or 7 (20, 24), none wrong (6).
+- **The strip as decision 12 first set it, 12 heights, held 4 of the 8
+  derived phrases** (estimated). The other 4 are one design, whose `BEST
+  BEFORE 24 MONTHS FROM DATE OF MANUFACTURE` runs 14.8 to 23.3 of its due
+  word's heights (3) or rises on a tilt across 2.26 heights (1). Longer
+  strips hold 6 (16 heights) or 7 (20, 24), none wrong (6). **At 24, the
+  owner's choice, the tables above hold 7 / 0 / 1**: only the tilted phrase
+  is missed, and no printed expiry or photo without one changes.
 - **What a shelf life counts from matters**: on that design the vetoed,
   latest date is the import date. Counted from it, a longer strip gave 3
   wrong reads (16 heights: 2). The strip now counts from the earliest date
   read as a manufacture date (`roles.manufactured`), which makes the
-  table above.
+  tables above.
 
 ## Decision
 
 - **`beside()` keeps the plan's numbers**: line overlap 0.5, line gap 4,
   above overlap 0.5, above gap 2, GLUE 0.3 (`roles.py`). The drawings
   show no number that helps without breaking another box.
-- **The strip keeps decision 12's 12 × 1.4** here; lengthening it is a
-  question for the owner (see the plan's S8 record). Whether the strip stays
-  at all is R5's, on store-val, in S12.
+- **The strip is 24 × 1.4** (`roles.STRIP_LENGTH`): lengthened from
+  decision 12's 12 heights by the owner on 2026-12-01, after these tables
+  (the plan's decision 12 and S8 record). 24 rather than 20 leaves room for
+  a longer phrase on packs not seen here; it costs a strip about 17 times
+  as wide as high, which the CRNN squeezes past 10:1 and PP-OCRv6 doesn't.
+  Whether the strip stays at all is R5's, on store-val, in S12.
 
 ## Not checked
 

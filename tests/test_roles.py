@@ -307,8 +307,15 @@ DUE = (100.0, 100.0, 200.0, 120.0)       # 20 px high
 PHOTO = (1000, 800)
 
 
+def test_the_strip_is_24_due_word_heights_long_and_1_4_high():
+    """Decision 12 as the owner changed it after S8 (12 heights held 4 of 8 derived phrases)."""
+    assert (roles.STRIP_LENGTH, roles.STRIP_HEIGHT) == (24.0, 1.4)
+
+
 def test_the_strip_runs_from_the_due_words_right_edge_along_its_line():
-    assert roles.life_strip(DUE, PHOTO) == pytest.approx((200, 110 - 0.7 * 20, 200 + 12 * 20, 110 + 0.7 * 20))
+    half = roles.STRIP_HEIGHT / 2 * 20
+    assert roles.life_strip(DUE, PHOTO) == pytest.approx((200, 110 - half, 200 + roles.STRIP_LENGTH * 20, 110 + half))
+    assert roles.life_strip(DUE, PHOTO) == pytest.approx((200, 96, 680, 124))
 
 
 def test_the_strip_is_clipped_to_the_photo():
