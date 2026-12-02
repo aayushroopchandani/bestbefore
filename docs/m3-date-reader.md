@@ -44,9 +44,10 @@ the rules in `e3d6189`, committed before any M3 run trains; the cluster's
 dry run shows the CRNN smoke ready; **the held GPU jobs `73946` and
 `73947` were cancelled by the cluster's root on 2026-12-01**, so none was
 released: at the owner's word **GPU job `74592` was submitted that day,
-not held**, at `768f152`; it waits behind older jobs; a CPU rehearsal of
-the chain's CRNN smoke and scoring passed, job `74600`). Next: its runs,
-then S10. M2b is done
+not held**; it waits behind older jobs. A CPU rehearsal of the chain's
+CRNN smoke and scoring passed (job `74600`), and the CRNN's other runs now
+wait until seed 0 reads (`4697863`, the commit the job runs). Next: its
+runs, then S10. M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
 one of M2b's outputs says so. The learnings
@@ -3528,10 +3529,30 @@ as expected above). A tie keeps the earlier checkpoint, so the export is
 step 19's, and its parity of 1.0 compares empty reads with empty reads. So
 the GPU smoke can show that the H100 trains the CRNN without NaN and that
 its loss falls, not that it reads. The first sign of reading is
-`crnn-all-s0`'s evaluations, and the chain starts the CRNN's other 8 runs
-once that run finishes, reading or not. **For the owner:** whether they
-wait until seed 0 reads (an evaluation's exact above 0); if so, the change
-goes in before `74592` starts, pulled and dry-run again.
+`crnn-all-s0`'s evaluations, and the chain started the CRNN's other 8
+runs once that run finished, reading or not. The owner chose that they
+wait until seed 0 reads (below).
+
+**The seed-0 reading gate** (at the owner's word after the rehearsal;
+`4697863`, pulled on the cluster at 11:18 while `74592` waited, so the job
+runs it): the CRNN's other 8 runs start only once `crnn-all-s0` reads
+(`m3.ctc_reads`: one of its evaluations read at least one crop of the
+checkpoint suites exactly, its best pooled exact above 0). If it reads
+nothing, they are blocked, left for the owner, and the job goes on with
+PP-OCRv6 and the VLM; `crnn-all-s0`'s scoring still runs. PP-OCRv6's gate
+is unchanged: it starts from trained weights, so it reads from its first
+step and the check would say nothing. Tests first: the rule on made-up
+records, and the chain blocking the 8 runs behind a seed 0 that reads
+nothing, then letting them go once it reads (the tests' finished runs now
+read). The commit alone in a worktree: 72 passed (the rules', the chain's
+and the scoring's tests). On the login node at `4697863`, niced, under
+`nohup`: the whole suite **1,425 passed, 24 skipped** in 6 min 10 s (S9's
+1,423 and the 2 new tests; its 3 warnings are torch's TF32 note in
+`test_crnn.py`'s non-finite replays), and the dry run as before: the CRNN
+smoke, both VLM smokes and the off-the-shelf record ready, everything else
+waiting for its smoke or its run, the rehearsal's run counted for nothing.
+**The job runs `4697863`: nothing it runs is pulled on the cluster again
+until the chain ends.**
 
 **Not checked:** anything on a GPU (bf16 for the CRNN, PP-OCRv6 and the
 VLM on the H100, the smokes' memory and speed, the loader on `cn5` and

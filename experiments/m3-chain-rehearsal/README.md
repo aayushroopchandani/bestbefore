@@ -68,6 +68,8 @@ with empty reads.
 The chain's wiring stands: nothing to fix before 74592 starts. The GPU
 smoke can show that the H100 trains the CRNN without NaN and that its loss
 falls, not that it reads. The first sign of reading is `crnn-all-s0`'s own
-evaluations, and the chain starts the CRNN's other 8 runs once that run
-finishes, whether it reads or not. Whether they should wait for seed 0 to
-read is the owner's decision (`docs/m3-date-reader.md`, S9's record).
+evaluations, and the chain started the CRNN's other 8 runs once that run
+finished, whether it read or not. The owner chose that they wait: since
+`4697863` they start only once seed 0 reads (`m3.ctc_reads`: one crop of
+the checkpoint suites read exactly at any evaluation), pulled on the
+cluster before 74592 started (`docs/m3-date-reader.md`, S9's record).
