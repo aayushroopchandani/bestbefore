@@ -73,9 +73,11 @@ def states(script, live=frozenset()) -> dict:
 
 
 def finish(name: str, **fields) -> Path:
-    """A finished attempt at run m3-<name>: a CTC run's (trained, exported) by default."""
+    """A finished attempt at run m3-<name>: a CTC run's (trained, exported,
+    reading) by default."""
     run_dir = runs.start_run(f"m3-{name}", {"amp": True, "reader": "crnn", "pad": 0.0})
-    runs.update_run(run_dir, **({"result": {"history": [{"loss": 6.0}, {"loss": 3.0}]},
+    runs.update_run(run_dir, **({"result": {"history": [{"loss": 6.0}, {"loss": 3.0}],
+                                            "best": {"step": 100, "pooled": 0.5}},
                                   "export": {"passed": True, "onnx": "/x.onnx"}} if not fields else fields))
     return run_dir
 
@@ -120,6 +122,29 @@ def test_once_the_smoke_passes_seed_0_comes_before_the_other_seeds(cluster):
     finish("crnn-all-s0")
     current = states(cluster)
     assert all(current[n].status == "ready" for n in ("m3-crnn-all-s1", "m3-crnn-exp-s2", "score-m3-crnn-all-s0"))
+
+
+def test_the_crnns_other_runs_wait_until_seed_0_reads(cluster):
+    """A CRNN run can finish (trained, exported, its parity passed) reading
+    nothing: S9's CPU rehearsal's smoke did, on CTC's plateau. So the CRNN's
+    other 8 runs start only once seed 0 reads; its scoring still runs, and
+    PP-OCRv6, which starts from trained weights, keeps its own gate."""
+    finish("crnn-smoke-gpu")
+    seed0 = finish("crnn-all-s0", result={"history": [{"loss": 5.2}, {"loss": 3.2}],
+                                          "best": {"step": 19, "pooled": 0.0}},
+                   export={"passed": True, "parity": 1.0, "onnx": "/x.onnx"})
+    current = states(cluster)
+    assert current["m3-crnn-all-s0"].status == "done"
+    why = ("blocked: m3-crnn-all-s0 reads nothing: no evaluation read a crop exactly "
+           "(best pooled exact 0.000, step 19): left for the owner")
+    for name in ("m3-crnn-all-s1", "m3-crnn-all-s2", "m3-crnn-exp+gen-s0", "m3-crnn-exp-s2"):
+        assert current[name] == chain.State("blocked", why), name
+    assert current["score-m3-crnn-all-s0"].status == "ready"
+    assert current["m3-ppocrv6-ft-s0"].status == "ready"
+    assert current["m3-ppocrv6-ft-s1"].note == "waiting for m3-ppocrv6-ft-s0 first"
+    runs.update_run(seed0, result={"history": [{"loss": 5.2}, {"loss": 0.9}], "best": {"step": 3900, "pooled": 0.62}})
+    current = states(cluster)
+    assert all(current[n].status == "ready" for n in ("m3-crnn-all-s1", "m3-crnn-exp+gen-s0", "m3-crnn-exp-s2"))
 
 
 def test_a_smoke_that_failed_leaves_its_fine_tunes_to_the_owner(cluster):
@@ -294,7 +319,8 @@ def nan_train(outcomes: list, calls: list):
         if outcome == "fails":
             runs.update_run(run_dir, status="failed", failure="train_reader.py exited with 1")
             return "train_reader.py exited with 1"
-        runs.update_run(run_dir, result={"history": [{"loss": 6.0}, {"loss": 2.0}]},
+        runs.update_run(run_dir, result={"history": [{"loss": 6.0}, {"loss": 2.0}],
+                                         "best": {"step": 100, "pooled": 0.5}},
                         export={"passed": True, "onnx": "/x.onnx"})
         return None
     return train

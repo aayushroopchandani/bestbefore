@@ -318,6 +318,22 @@ def ctc_smoke(record: dict) -> str | None:
     return None
 
 
+def ctc_reads(record: dict) -> str | None:
+    """None if a CTC run reads: one of its evaluations read at least one crop
+    of the checkpoint suites exactly (its best pooled exact above 0), else
+    why not. A run can finish without it: S9's CPU rehearsal's smoke
+    trained, exported and passed ctc_smoke writing only blanks (CTC's
+    plateau), its parity comparing empty reads. So the CRNN's other runs
+    wait until seed 0 reads (the owner's, after the rehearsal)."""
+    best = (record.get("result") or {}).get("best")
+    if not best:
+        return "its record holds no evaluation"
+    if not best.get("pooled", 0) > 0:
+        return (f"no evaluation read a crop exactly "
+                f"(best pooled exact {best.get('pooled', 0):.3f}, step {best.get('step')})")
+    return None
+
+
 def vlm_smoke(record: dict) -> str | None:
     """None if a VLM arm's GPU smoke passed, else why not: its record says
     it ended with nothing failed (a non-finite loss stops it), and the loss

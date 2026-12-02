@@ -222,6 +222,20 @@ def test_a_ctc_smoke_passes_when_it_trained_exported_and_its_loss_fell():
     assert "didn't finish" in m3.ctc_smoke(ctc_record(status="failed"))
 
 
+def test_a_ctc_run_reads_once_an_evaluation_read_a_crop_exactly():
+    """Seed 0's check before the CRNN's other runs (added after S9's CPU
+    rehearsal, whose smoke finished and passed while reading nothing): one
+    crop of the checkpoint suites read exactly, at any evaluation, is enough."""
+    reads = {"history": [{"loss": 6.0}, {"loss": 1.2}], "best": {"step": 3900, "pooled": 0.004}}
+    assert m3.ctc_reads(ctc_record(result=reads)) is None
+    blanks = {"history": [{"loss": 5.2}, {"loss": 3.2}], "best": {"step": 19, "pooled": 0.0}}
+    assert m3.ctc_reads(ctc_record(result=blanks)) == (
+        "no evaluation read a crop exactly (best pooled exact 0.000, step 19)")
+    assert m3.ctc_reads(ctc_record()) == "its record holds no evaluation"      # no `best`
+    assert m3.ctc_reads({}) == "its record holds no evaluation"
+    assert m3.ctc_smoke(ctc_record(result=blanks)) is None    # the smoke passes all the same
+
+
 def test_a_vlm_smoke_passes_when_it_ended_and_its_probe_loss_fell():
     ok = {"ended": "2026-12-02T10:00:00", "probe": {"before": 0.66, "after": 0.15}}
     assert m3.vlm_smoke(ok) is None

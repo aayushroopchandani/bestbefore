@@ -198,7 +198,9 @@ def left_for_owner(task: Task) -> bool:
 
 
 def gate(task: Task) -> str | None:
-    """A training run's smoke must pass, and its reader's seed 0 finish."""
+    """A training run's smoke must pass, and its reader's seed 0 finish; the
+    CRNN's seed 0 must also read (m3.ctc_reads): its smoke can't show that.
+    PP-OCRv6 starts from trained weights, so it reads from its first step."""
     if task.smoke or task.record or task.score:
         return None
     smoke = SMOKE_OF[task.reader]
@@ -207,10 +209,14 @@ def gate(task: Task) -> str | None:
             return f"blocked: {smoke.name} failed: left for the owner"
         return f"waiting for {smoke.name} to pass"
     first = FIRST_SEED.get(task.reader)
-    if first is not None and task != first and done(first) is None:
+    if first is None or task == first:
+        return None
+    if (seed0 := done(first)) is None:
         if left_for_owner(first):
             return f"blocked: {first.name} failed: left for the owner"
         return f"waiting for {first.name} first"
+    if task.reader == "crnn" and (why := m3.ctc_reads(record_of(seed0))) is not None:
+        return f"blocked: {first.name} reads nothing: {why}: left for the owner"
     return None
 
 
