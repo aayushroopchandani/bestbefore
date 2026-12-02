@@ -260,6 +260,11 @@ this repo.
   each and `cn4` was `inval`, so a 24-CPU job's start was estimated a week
   away while an 8-CPU one started at once (`sinfo -N -p short -o "%N %T
   %C"` shows the idle CPUs; M3 S7).
+  **A long hold isn't safe:** root (uid 0) cancelled M3's two GPU jobs
+  `73946` and `73947` on 2026-12-01 at 11:15:40, held since 2026-11-12
+  (18 days 17 hours), never started (`sacct`: `CANCELLED by 0`). They were
+  the only jobs root cancelled that half hour (`sacct -a`), and no notice
+  was found on the cluster; why isn't known (M3 S9).
 - **Inside a job** (Slurm 23.11.4, checked 2026-10-22):
   `SLURM_JOB_END_TIME` holds the job's end (Unix time), so a job can tell
   how long it has left. At the time limit or a `scancel`, every process
@@ -273,6 +278,10 @@ this repo.
   file, and on Linux opening `/dev/stderr` opens that file afresh, which
   `tee` truncates (job 74149 lost its first lines; reproduced on `mn1`).
   Tee into a `mktemp` file instead (M2c S1).
+  **`/usr/bin/time` isn't on the compute nodes**, though the login node
+  has it: a job calling it on `cn2` died at once with exit 127 (`No such
+  file or directory`, job 74580). Time a job's step with bash's `time`
+  keyword, or read `sacct` (M3 S9).
   **A `git pull` on the cluster reaches a running job's next task**: a
   chain starts each task as a new process, so M2b's job B, pulled under
   for M3, ran its tasks at three commits (M2b S11). Pull only what can't
@@ -349,7 +358,10 @@ this repo.
   official ONNX file through PaddleX's own processing read them exactly
   as Paddle did: on x86 ONNX Runtime and Paddle agree to the last read.
   The laptop's arm64 ONNX Runtime differed on 4 of 240, all upside-down
-  reads of low confidence.
+  reads of low confidence. PP-OCRv6's official ONNX file through
+  `score_reader.py` (M3 S9, job 74581, 4 CPUs of `cn2`,
+  `OMP_WAIT_POLICY=PASSIVE`) read every crop suite, 5,293 crops both ways,
+  in 95 s: 11.5 to 13.8 ms a crop, 1.39 GB by `sacct`'s sample.
 - **Storage:** home is on a shared 114 TB parallel filesystem
   (`/fs1/home`). **Quota: 950 GB** (hard limit 1 TB), no limit on the
   number of files; about 65 GB was already used on 2026-10-14. It is
@@ -481,9 +493,10 @@ this repo.
   come); M3 S1 added 28 packages that way and changed none. The whole test
   suite (737 tests) takes 3 to 5 minutes on the login node, niced (955 in
   3 minutes, M3 S4; 1,173 in 6 min 21 s, M3 S6; 1,239 in 9 min 5 s, M3
-  S7; 1,274 in 5 min 37 s, M3 S7b). An `ssh` link can drop
-  mid-run and take the run with it (`Broken pipe`, M3 S4): start anything
-  longer than a minute under `nohup`, its output to an owner-only file.
+  S7; 1,274 in 5 min 37 s, M3 S7b; 1,423 in 7 min 51 s, M3 S9). An `ssh`
+  link can drop mid-run and take the run with it (`Broken pipe`, M3 S4):
+  start anything longer than a minute under `nohup`, its output to an
+  owner-only file.
   **`ssh bbhpc '... nohup CMD > file 2>&1 < /dev/null &'` still waits for
   CMD**: it printed at once but returned only when the suite ended, 6
   minutes later (M3 S6; after `module load`, why wasn't looked into). The
