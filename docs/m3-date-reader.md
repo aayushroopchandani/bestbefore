@@ -44,7 +44,8 @@ the rules in `e3d6189`, committed before any M3 run trains; the cluster's
 dry run shows the CRNN smoke ready; **the held GPU jobs `73946` and
 `73947` were cancelled by the cluster's root on 2026-12-01**, so none was
 released: at the owner's word **GPU job `74592` was submitted that day,
-not held**, at `768f152`; it waits behind older jobs). Next: its runs,
+not held**, at `768f152`; it waits behind older jobs; a CPU rehearsal of
+the chain's CRNN smoke and scoring passed, job `74600`). Next: its runs,
 then S10. M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
@@ -3510,13 +3511,36 @@ again. Not seen: the job's start and the CRNN smoke's log; with two GPU
 jobs ahead and every GPU busy for hours, it couldn't start within the
 session's half hour, so the session didn't wait.
 
+**The chain rehearsed on a CPU** (job `74600`, `short`, 16 CPUs of
+`cn3`, at `768f152`, 2026-12-02 10:44 to 11:06, at the owner's word while
+`74592` waits; `experiments/m3-chain-rehearsal/`): the chain's own
+`run_task` on a copy of its CRNN smoke task named `crnn-smoke-rehearsal`,
+the GPU job's command plus `--device cpu --threads 14 --no-amp`, then the
+chain's own scoring task on that run. **The wiring works:** the watchdog
+read the trainer's `progress.json` each minute; the smoke trained its 390
+steps (116 crops a second), exported and passed `m3.ctc_smoke`;
+`score_reader.py` scored the trained run on all 7 suites in 34 s; the
+chain's `done` took both tasks; the GPU smoke still had no attempt and the
+checkout stayed clean; the store rows stayed owner-only, none under
+`results/runs/`. **At 390 steps the CRNN reads nothing:** exact 0 and CER
+1.0 at all 21 evaluations and on every suite, blanks only (CTC's plateau,
+as expected above). A tie keeps the earlier checkpoint, so the export is
+step 19's, and its parity of 1.0 compares empty reads with empty reads. So
+the GPU smoke can show that the H100 trains the CRNN without NaN and that
+its loss falls, not that it reads. The first sign of reading is
+`crnn-all-s0`'s evaluations, and the chain starts the CRNN's other 8 runs
+once that run finishes, reading or not. **For the owner:** whether they
+wait until seed 0 reads (an evaluation's exact above 0); if so, the change
+goes in before `74592` starts, pulled and dry-run again.
+
 **Not checked:** anything on a GPU (bf16 for the CRNN, PP-OCRv6 and the
 VLM on the H100, the smokes' memory and speed, the loader on `cn5` and
-`cn6`); the chain's own loop in a job (claims, the watchdog on a real run,
-replacements, the wait); `score_reader.py` on a trained run (only on the
-off-the-shelf file); whether the GPU nodes' CPUs are the CPU nodes' model,
-for ONNX Runtime's last bits in the job's scoring; why root cancelled the
-held jobs; R6's reading (both sets), for the owner.
+`cn6`, the CUDA path the rehearsal can't take); the chain's own loop in a
+GPU job (claims, replacements, the wait; its watchdog and its scoring of a
+trained run ran in the CPU rehearsal only); whether the GPU nodes' CPUs
+are the CPU nodes' model, for ONNX Runtime's last bits in the job's
+scoring; why root cancelled the held jobs; R6's reading (both sets), for
+the owner.
 
 ### S10. CRNN and PP-OCRv6 results · cluster runs, then laptop
 
