@@ -39,12 +39,13 @@ with true reads the rules answer 62 / 0 / 2 on the 64 training photos
 that print an expiry and claim nothing on the 8 that show none; the strip
 at decision 12's 12 heights held an estimated 4 of the 8 derived phrases,
 so the owner lengthened it to 24, which holds 7, none wrong;
-`score_pipeline.py` ready for S12). S9 done 2026-12-02 but for its
-release (the chain and the rules in `e3d6189`, committed before any M3 run
-trains; the cluster's dry run shows the CRNN smoke ready; **the held GPU
-jobs `73946` and `73947` were cancelled by the cluster's root on
-2026-12-01**, so no job was released: the owner submits one). Next: the
-GPU job, then S10. M2b is done
+`score_pipeline.py` ready for S12). S9 done 2026-12-02 (the chain and
+the rules in `e3d6189`, committed before any M3 run trains; the cluster's
+dry run shows the CRNN smoke ready; **the held GPU jobs `73946` and
+`73947` were cancelled by the cluster's root on 2026-12-01**, so none was
+released: at the owner's word **GPU job `74592` was submitted that day,
+not held**, at `768f152`; it waits behind older jobs). Next: its runs,
+then S10. M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
 one of M2b's outputs says so. The learnings
@@ -3273,15 +3274,16 @@ still judges whether the strip stays, on store-val in S12.
 
 **Commits:** `feat: m3 chain and its decision rules`
 
-**Done 2026-12-02, but for the release** (one session, the owner away, at
-their word to decide and act; laptop, then the cluster's login node and one
-`short` CPU job). The rules, the chain, its job script and the pull are in
-one commit (`e3d6189`), pushed and pulled to the cluster before anything of
-M3 trains; the whole suite passes on the login node; the cluster's dry run
+**Done 2026-12-02** (one session, the owner away, at their word to decide
+and act; laptop, then the cluster's login node and one `short` CPU job).
+The rules, the chain, its job script and the pull are in one commit
+(`e3d6189`), pushed and pulled to the cluster before anything of M3
+trains; the whole suite passes on the login node; the cluster's dry run
 shows the CRNN smoke ready. **No GPU job was released: both held jobs were
 gone**, cancelled by the cluster's root on 2026-12-01 (below). Submitting a
 new GPU job wasn't in the session's permission, which named releasing
-`73946` only, so the owner submits it.
+`73946` only; at the owner's word after the session's report, one was
+submitted, not held: **`74592`** (below).
 
 Before the code:
 
@@ -3487,6 +3489,26 @@ submits it:** `cd ~/bestbefore && sbatch slurm/m3_gpu.sbatch` (one job, as
 planned: about 14 GPU hours in its 3 days, a running slot left for CPU
 jobs). Root's cancelling says a held job may not keep a place for weeks;
 whether to hold a second is the owner's call.
+
+**The GPU job: `74592`, submitted not held** (2026-12-02 10:21:28 IST, at
+the owner's word after the report: one job, no hold). Before it, the
+laptop and the cluster's checkout were both at `768f152`, equal to
+`origin/main`, the checkout clean and `squeue --me` empty; the command
+checked the checkout again, then ran `umask 077 && sbatch
+slurm/m3_gpu.sbatch` (an owner-only log). At 10:22 it waited with reason
+`Priority`: all four H100s busy, the first due to free (by its time
+limit) at 17:55 that day; two GPU jobs first in line (`74565`, 10 hours;
+`74575`, 7 days); four older ones waiting on their owners' cap or on a
+dependency (two `afterok` on the running array `74546`). `squeue --start`
+gave 2026-12-04 22:42, when `74546_4` reaches its limit, but leaves out
+those two, which may take that GPU first, so it can be early; jobs ending
+before their limits bring it closer. **Until the chain ends, nothing it
+runs is pulled on the cluster:** a task runs at the checkout's commit when
+it starts, so even a pull before the job starts changes what it runs. A
+change the chain should carry goes in before it starts, pulled and dry-run
+again. Not seen: the job's start and the CRNN smoke's log; with two GPU
+jobs ahead and every GPU busy for hours, it couldn't start within the
+session's half hour, so the session didn't wait.
 
 **Not checked:** anything on a GPU (bf16 for the CRNN, PP-OCRv6 and the
 VLM on the H100, the smokes' memory and speed, the loader on `cn5` and
