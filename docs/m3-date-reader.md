@@ -39,7 +39,12 @@ with true reads the rules answer 62 / 0 / 2 on the 64 training photos
 that print an expiry and claim nothing on the 8 that show none; the strip
 at decision 12's 12 heights held an estimated 4 of the 8 derived phrases,
 so the owner lengthened it to 24, which holds 7, none wrong;
-`score_pipeline.py` ready for S12). Next: S9. M2b is done
+`score_pipeline.py` ready for S12). S9 done 2026-12-02 but for its
+release (the chain and the rules in `e3d6189`, committed before any M3 run
+trains; the cluster's dry run shows the CRNN smoke ready; **the held GPU
+jobs `73946` and `73947` were cancelled by the cluster's root on
+2026-12-01**, so no job was released: the owner submits one). Next: the
+GPU job, then S10. M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
 one of M2b's outputs says so. The learnings
@@ -3268,11 +3273,236 @@ still judges whether the strip stays, on store-val in S12.
 
 **Commits:** `feat: m3 chain and its decision rules`
 
+**Done 2026-12-02, but for the release** (one session, the owner away, at
+their word to decide and act; laptop, then the cluster's login node and one
+`short` CPU job). The rules, the chain, its job script and the pull are in
+one commit (`e3d6189`), pushed and pulled to the cluster before anything of
+M3 trains; the whole suite passes on the login node; the cluster's dry run
+shows the CRNN smoke ready. **No GPU job was released: both held jobs were
+gone**, cancelled by the cluster's root on 2026-12-01 (below). Submitting a
+new GPU job wasn't in the session's permission, which named releasing
+`73946` only, so the owner submits it.
+
+Before the code:
+
+- **The state:** the laptop clean at `7f4c71e`, equal to `origin/main`,
+  the owner's M2c work uncommitted and left alone (only S9's files were
+  staged); the cluster's checkout clean at `b0fbc37` (S8's commits not yet
+  pulled). **`squeue --me` was empty.** `sacct`: `73946` and `73947` both
+  `CANCELLED by 0` (root) at 2026-12-01 11:15:40, never started, held since
+  2026-11-12 17:52:44 (18 days 17 hours). In `sacct -a` over 11:00 to 11:30
+  that day they are the only jobs root cancelled; no reservation (`sinfo
+  -T`), and no job of anyone's waits held now. Why wasn't found (no notice
+  on the cluster); an administrator removing long-held GPU jobs is likely,
+  not confirmed. Nothing of ours ran or waited all session, so every pull
+  was safe.
+
+Departures, each with its reason:
+
+- **`scripts/score_reader.py` is written here**, not in S10 (S7b's note
+  named it S10's; S9's list didn't name it). The chain scores every CTC
+  run on the crop suites in the GPU job ("scoring (first, as in M2)"), and
+  its decisions read those scores, so the chain can't run without it.
+  `--reader <run>` scores the run's newest finished attempt with the ONNX
+  file its record names, its reader's `Spec` and its R1 padding, both
+  turns (decision 14), each crop by `crop_scores.suite_row`, no threshold;
+  `suites.json` beside its `run.json` holds each suite's tally, every
+  read's `[confidence, outcome, exact]` (any threshold, R4's later, can be
+  read off it) and milliseconds a crop. ExpDate's and the generated
+  suites' per-crop rows go to `rows/<suite>.json` beside it; **the store
+  suites' rows to `$CHECKPOINT_DIR/m3/<run>/suites/`, owner-only, never
+  under `results/`** (umask 077).
+- **Gates the plan's order didn't spell out**, from the owner's "a failed
+  smoke should stop its fine-tunes": the CRNN smoke must pass before any
+  CTC run trains, PP-OCRv6's too (one loop, one loader, one export: the CTC
+  loop's only GPU smoke); each VLM arm's smoke before its fine-tune; and
+  each CTC reader's seed 0 (CRNN `all`, PP-OCRv6 `s0`) must finish before
+  that reader's other runs, so a fault the smoke missed costs one run, not
+  nine. A gate that failed twice, or is blocked, blocks what waits on it,
+  for the owner; blocked tasks never bring a replacement job.
+- **What passing means for a GPU smoke**, fixed in `m3.py` before any run:
+  a CTC smoke must train to its end (finite), export a file whose parity
+  passes, and its loss must fall, the last log window's mean under the
+  first's (`m3.ctc_smoke`). Not S5's "under half": the smoke is 1% of a
+  run (`m3.SMOKE_BUDGET`, 100,000 crops: 390 steps of 256, the run's own
+  bf16, 16 workers and 20 evaluations), its schedule squeezed into steps
+  that S5's CPU smoke spent on CTC's plateau (about 3 from step 100 to
+  600), so halving could fail a GPU that trains. A VLM smoke must end
+  with nothing failed and its probe loss fall (`m3.vlm_smoke`, S7's and
+  S7b's test).
+- **The VLM's GPU smokes:** on a GPU `--smoke` keeps the fine-tune's
+  micro-batches (4 x 4; the crop arm's 16), not the CPU smoke's 1 x 2, and
+  its first step takes the set's largest photos, the store's (the cap's
+  1,850 visual tokens), with the probe's records left out of its steps (the
+  store's photos repeat three times an epoch): the smoke meets the
+  fine-tune's peak memory and its speed in bf16, which S7 and S7b left to
+  S9. Its runs are `m3-vlm-smoke-gpu` and `m3-vlm-crop-smoke-gpu`, so the
+  chain never takes S7's CPU smoke (`m3-vlm-smoke`) for its own. The CPU
+  smokes are unchanged.
+- **R3's signature:** `decide_reader(readers, band, ms, ref)`, `readers` by
+  name: only `m3.PHONE_READERS` (CRNN, PP-OCRv6) are eligible, any other
+  key (a VLM arm) is left out (decision 26). The plan names no reference
+  for R3's guard; it is R2's, CRNN `exp`'s mean. R3's PP-OCRv6 is the
+  fine-tune's three seeds (the band needs seeds); off the shelf it is
+  baseline C's reader, not a candidate. `None` if neither passes.
+- **The guard** is `m3.GUARD = 0.01` (the plan's "1 point"), taken on
+  means, an arm's or a reader's three seeds, as M2b's guard is.
+- **R4** (`m3.threshold`): kept means a confidence at least the
+  threshold; a read with no confidence counts 0; when even the most
+  confident reads hold too many wrong, the threshold sits just above them
+  and keeps nothing. Each set alone, as the plan says (a test where the
+  pooled sets would pass and store-val alone doesn't).
+- **R5** counts the net change in right and in wrong reads.
+- **R6 reads "the most right reads" over both sets together**, the rule's
+  scope ("end to end on store-val and real-val photos"); its caps are per
+  set as written. The other reading, store-val's right reads alone, would
+  weigh the store more (real-val has 158 photos to store-val's 34): the
+  owner's to choose before S12, if wanted. `None` if no threshold keeps
+  within both caps.
+- **The band is fixed once written** in `m3-decisions.json` (the plan:
+  "fixed once those are scored"); R2 and R3 are worked out again from
+  complete inputs each time. One decisions file holds R1's recipe, S6's
+  route and the chain's keys; `m3.decisions()` keeps the earlier ones.
+- **R3 waits for `results/runs/m3-laptop-ms.json`**, `{"crnn": ms,
+  "ppocrv6": ms}` a crop on the laptop's CPU, which S10 writes. The cluster
+  never has it, so in the job R3 waits; S10 decides R3 on the laptop. A
+  pull doesn't touch that file (the cluster has none), but it does replace
+  the laptop's `m3-decisions.json` with the cluster's, so S10's R3 is
+  recomputed, not kept, after a pull.
+- **Readiness**, as the plan asks (each crop pile, the store text, the
+  code), in this order in a task's note: what it follows (a smoke, a seed
+  0, S6's route: PP-OCRv6 is blocked unless it is `pytorch`), then its
+  data (each pile's `check.json` ok, a training pile's visibility measured
+  for its manifest; the export's `text.json` the frozen text made for this
+  export and every store pile it reads cut from that file; the VLM set;
+  ExpDate's validation list; the pretrained models), then the code: a
+  clean checkout at a commit on `origin/main` (`git merge-base
+  --is-ancestor`), the frozen parser, `m3.VISIBLE_MIN`, R1's recipe.
+  Every run records its commit, so a dirty or unpushed checkout runs
+  nothing.
+- **The float32 retry**, as the plan says, and two cases it left open: a
+  float32 attempt killed with its job (no step for the watchdog's 2 hours)
+  counts as stopped too, and once a float32 attempt exists the run never
+  goes back to bf16. Only the CRNN's: a non-finite PP-OCRv6 run is tried
+  once more as it was (the chain's rule for any failure), then left for
+  the owner; the plan doesn't say otherwise, the owner may.
+- **The watchdog's own signal:** both trainers write `progress.json`
+  (`runs.Progress`: step 0 as the loop starts, then at most once a minute,
+  the last step always), `chain.Chain` takes a `measure` (M2's and M2b's
+  stays Ultralytics' `results.csv`) and the chain reads steps: 2 hours
+  without a step stops a run, so the VLM's 3-hour fine-tune isn't stopped
+  as stalled. Its failure message names the script it ran
+  (`train_reader.py exited with 1`), not always `train_detector.py`.
+- **A second job waits** (up to 4 hours, every 10 minutes) while another
+  runs a task that tasks here wait for, rather than ending and queueing a
+  replacement that would end at once. With one job it never waits.
+- **The job runs under `umask 077`** (it reads store crops and photos; its
+  checkpoints and answers stay the owner's), with `OMP_NUM_THREADS` the
+  job's CPUs, models offline (`HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`) and
+  `OMP_WAIT_POLICY=PASSIVE` (torch beside ONNX Runtime in each export's
+  parity and the scoring), as `m3_cpu.sbatch`'s tasks do.
+- **`pull_cluster_results.sh`** already took every JSON of `results/runs/`;
+  for M3 it brings each run's `run.json`, `progress.json`, `suites.json`,
+  the non-store `rows/`, and `m3-decisions.json`, and the logs; nothing of
+  `$CHECKPOINT_DIR/m3/` (store rows, the VLM's store answers, adapters,
+  weights). A test holds it to that.
+
+The chain (`scripts/m3_chain.py`, `slurm/m3_chain.sh`; `m3_gpu.sbatch` as
+S1 left it): 18 training tasks in the plan's order (the CRNN smoke;
+`crnn-all-s0`, `ppocrv6-ft-s0`; the photo arm's smoke and fine-tune; the
+crop arm's; the CRNN's other 8 runs; PP-OCRv6's `s1`, `s2`; the off-the-
+shelf record) and 13 scoring tasks, one a CTC run. Estimates from "Compute
+budget": 14.0 GPU hours of training, about 1.3 of scoring on the job's
+CPUs.
+
+Tests (written first, each case the plan lists): `tests/test_m3_rules.py`
+28 (the numbers; the band, at least 3, all three seeds or none; the guard's
+edge; R2's ties to `all` then `exp+gen`, its band, its guard; R3's ties and
+band to the faster reader, never a VLM row, `None` when both fail the
+guard; R4 per set, its empty case; R5; R6's caps and tie; both smokes'
+criteria; the decisions as their inputs complete, R3 waiting for the
+laptop's milliseconds, the band fixed); `tests/test_m3_chain.py` 28 (the
+order; what is ready first; each pile, the store text, the code, R1, the
+cut-off, the route, the models; the smokes' and seed 0's gates; a smoke
+that trains but doesn't pass; every command; the off-the-shelf record; the
+float32 retry, a float32 stop left for the owner, a job that ends between
+them, a killed float32 attempt, only the CRNN; the watchdog's measure;
+checkpoints by the public suites only, decision 17; the decisions file;
+the dry run writes nothing; the job scripts; the second job's wait; the
+pull); `tests/test_score_reader.py` 3; one each more in `test_chain.py`
+(a chain measuring steps), `test_config_and_runs.py` (`Progress`), and
+two in `test_crnn.py`, four in `test_vlm.py`. The feat commit alone, in a
+worktree (`.env`'s paths absolute, `data/` linked): **185 passed, none
+skipped** (S9's test files; the CRNN's end-to-end runs left out on the
+laptop for its heat). The whole suite on the login node at `e3d6189`,
+niced, under `nohup`: **1,423 passed, 24 skipped** in 7 min 51 s (the
+same 24 as S7b's run; S9's test files alone there, with `-rs`: 191 passed,
+the 1 skip the laptop-only store-label test of `test_vlm.py`).
+
+**The dry runs.** The laptop: every training task waits for crop piles the
+laptop lacks, or for the VLM set, and the checkout has the owner's M2c
+work, so nothing would start there. **The cluster at `e3d6189`: the CRNN
+smoke, both VLM smokes and the off-the-shelf record ready**, every other
+task waiting for its smoke or its run; decisions "R1 pad 0, turning on
+(the owner's departure), S6's route pytorch". It took 73 s on the login
+node beside the suite, 12 s of it CPU (Lustre's reads and the imports,
+likely; not looked into), so each of the job's passes over its tasks
+costs about a minute between runs. The store piles were
+cut from the export's very `text.json`, and every training pile's
+visibility from its manifest (checked by hand too).
+
+**The scoring, checked on the real suites** (job `74581`, `short`, `cn2`,
+4 CPUs, 8 GB, at `e3d6189`; 1 min 37 s, TotalCPU 4 min 22 s, `sacct`'s
+MaxRSS 1.39 GB): `score_reader.py` on PP-OCRv6 small off the shelf,
+through a record named `m3-ppocrv6-off-check`, which the chain never takes
+for its own `m3-ppocrv6-off` (made by job `74580`, which then died at
+`/usr/bin/time`, missing on the compute nodes: CLAUDE.md). Every suite read
+both ways at R1's padding (0), no threshold:
+
+| Suite | Crops | Exact text | CER | Right / wrong / none (no date to score) | ms a crop, both reads, 4 threads |
+|---|---:|---:|---:|---|---:|
+| real-val | 187 | 172 | 0.022 | 175 / 5 / 3 (4) | 13.8 |
+| real-val-rot | 187 | 172 | 0.017 | 176 / 4 / 3 (4) | 12.3 |
+| real-val-rot180 | 187 | 173 | 0.018 | 175 / 4 / 4 (4) | 12.3 |
+| synth-val | 2,100 | 1,591 | 0.105 | 1,622 / 106 / 372 | 11.7 |
+| synth-val-v2 | 2,400 | 1,732 | 0.118 | 1,759 / 123 / 518 | 11.7 |
+| store-val | 63 | 58 | 0.015 | 58 / 0 / 2 (3) | 11.5 |
+| store-train | 169 | 145 | 0.040 | 122 / 4 / 12 (31) | 11.7 |
+
+The store suites' rows went to `$CHECKPOINT_DIR/m3/<run>/suites/` (folder
+700, files 600, 0 entries open to others), and no store crop's key, text or
+read is under `results/runs/`. These are baseline C's reader on S4's suite
+crops, beside S7b's untrained crop arm on the same suites (exact text:
+real-val 164, store-val 61, store-train 150, synth-val 1,574, synth-val-v2
+1,703). A check, not the chain's record: the GPU job still makes and scores
+`m3-ppocrv6-off` itself. Real-val's 172 exact here against the 169 S7b
+quoted for PP-OCRv6 on S2's own crop files (other files of the same boxes)
+wasn't looked into; the tables are S10's.
+
+**The release: not done.** S9's last step was `scontrol release 73946`
+with `73947` kept held. Both were cancelled by root the day before. The
+closest the session could come without a GPU job of its own was to leave
+the chain pushed, pulled, tested and dry-run on the cluster. **The owner
+submits it:** `cd ~/bestbefore && sbatch slurm/m3_gpu.sbatch` (one job, as
+planned: about 14 GPU hours in its 3 days, a running slot left for CPU
+jobs). Root's cancelling says a held job may not keep a place for weeks;
+whether to hold a second is the owner's call.
+
+**Not checked:** anything on a GPU (bf16 for the CRNN, PP-OCRv6 and the
+VLM on the H100, the smokes' memory and speed, the loader on `cn5` and
+`cn6`); the chain's own loop in a job (claims, the watchdog on a real run,
+replacements, the wait); `score_reader.py` on a trained run (only on the
+off-the-shelf file); whether the GPU nodes' CPUs are the CPU nodes' model,
+for ONNX Runtime's last bits in the job's scoring; why root cancelled the
+held jobs; R6's reading (both sets), for the owner.
+
 ### S10. CRNN and PP-OCRv6 results · cluster runs, then laptop
 
 Pull; the band, R2, R3; the crop suites by arm, stratum and tag; the
 store-train gap (memorisation); size and milliseconds a crop on the
-laptop's CPU (from ONNX, a few hundred real-val crops: light). READMEs of
+laptop's CPU (from ONNX, a few hundred real-val crops: light), written to
+`results/runs/m3-laptop-ms.json` as `{"crnn": ms, "ppocrv6": ms}`, which
+R3 waits for (S9). READMEs of
 `m3-crnn-data` and `m3-ppocrv6`. The VLM's crop rows join these tables in
 S11. **Commits:** `docs: m3 plan, S10's readers`
 
