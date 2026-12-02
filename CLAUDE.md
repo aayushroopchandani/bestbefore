@@ -328,7 +328,8 @@ this repo.
   in a fresh process on `mn1` was finite at every oneDNN ISA, AMX
   included. Float32 passed (job 73971, `cn4`): CPU smokes run as
   `m3_cpu.sbatch smoke-crnn fp32`. The CRNN (4.55M parameters) trains
-  at 161 crops a second there in float32 on 22 threads; ONNX Runtime
+  at 161 crops a second there in float32 on 22 threads (116 on 14
+  threads of `cn3` with 16 loader workers, M3 S9's rehearsal); ONNX Runtime
   reads a crop in 8.4 ms on 22 threads. PP-OCRv6 small (5.28M, a
   head of 18,710 classes) fine-tunes at 67 crops a second on `cn1` (batch
   128, float32, 22 threads, 2 loader workers waiting 15% of the time);
