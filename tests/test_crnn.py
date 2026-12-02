@@ -127,6 +127,15 @@ def test_a_run_end_to_end(fake_piles, tmp_path):
     assert (tmp_path / "ckpt" / "reader.onnx").exists()
 
 
+def test_a_run_reports_its_progress_each_step(fake_piles, tmp_path):
+    """The chain's watchdog reads it (S9): step 0 once the loop starts, then every step."""
+    cfg = train.Config(arm="all", budget=32, batch=8, evals=1, workers=0, device="cpu", amp=False,
+                       visible_min=0.0, channels=(8, 16, 24, 32), hidden=16, log_every=2, eval_batch=16)
+    seen = []
+    train.run(cfg, fake_piles, tmp_path / "ckpt", say=lambda s: None, progress=lambda s, n: seen.append((s, n)))
+    assert seen == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]
+
+
 def test_the_smokes_loss_test(load_script):
     script = load_script("train_reader")
     falling = [{"loss": v} for v in np.linspace(20, 2, 40)]
@@ -253,3 +262,25 @@ def test_a_non_finite_report_names_layers_replays_and_keeps_the_step(fake_piles,
     assert all(r["grads_not_finite"] for r in report["replays"].values())    # this fault is in every replay
     kept = torch.load(report["kept"], weights_only=True)
     assert kept["step"] == 3 and len(kept["batch"]["lengths"]) == 8 and "head.weight" in kept["model"]
+
+
+def test_the_chain_names_its_runs_and_its_float32_retry(load_script, monkeypatch, tmp_path, fake_piles):
+    """--name: the chain's own name for a run (the GPU smoke, PP-OCRv6's
+    fine-tune); --retry-of: the attempt a float32 retry follows, recorded
+    (S9); every run writes progress.json for the watchdog."""
+    import json
+    script = _script_world(load_script, monkeypatch, tmp_path, fake_piles)
+    monkeypatch.setattr("sys.argv", ["train_reader.py", "--device", "cpu", "--root", str(fake_piles),
+                                     "--budget", "16", "--batch", "8", "--workers", "0", "--threads", "2",
+                                     "--name", "m3-crnn-smoke-gpu", "--no-amp",
+                                     "--retry-of", "20261202-090000-m3-crnn-smoke-gpu"])
+    with pytest.raises(SystemExit) as ended:
+        script.main()
+    assert ended.value.code == 0                                 # trained and its export passed
+    (run,) = (tmp_path / "runs").iterdir()
+    assert run.name.endswith("-m3-crnn-smoke-gpu")
+    record = json.loads((run / "run.json").read_text())
+    assert record["config"]["retry_of"] == "20261202-090000-m3-crnn-smoke-gpu"
+    assert record["config"]["amp"] is False and record["config"]["smoke"] is False
+    assert json.loads((run / "progress.json").read_text()) == {**json.loads((run / "progress.json").read_text()),
+                                                               "step": 2, "steps": 2}

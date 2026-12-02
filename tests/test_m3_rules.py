@@ -63,3 +63,232 @@ def test_recipe_used_applies_departures_to_their_own_run_only():
 def test_the_parser_is_frozen():
     assert m3.PARSE_SHA256 is not None
     assert m3.check_parser() == m3.PARSE_SHA256
+
+
+# --- S9: the band, the guard and R2 to R6, on made-up records --------------------------------
+
+def run(right: int, exact: float, **kw) -> dict:
+    """A scored CTC run as the rules read it: store-val's right reads, real-val's exact share."""
+    return {"store_val_right": right, "real_val_exact": exact, **kw}
+
+
+def test_the_rules_numbers_are_the_plans():
+    assert m3.NOISE_STORE_MIN == 3 and m3.WRONG_CAP == 0.02 and m3.GUARD == 0.01
+    assert m3.SEEDS == (0, 1, 2) and m3.EVALS == 20 and m3.VLM_EVALS == 5
+    assert m3.BUDGET == {"crnn": 10_000_000, "ppocrv6": 2_000_000, "vlm-crop": 100_000}
+    assert m3.R2_ORDER == ("all", "exp+gen", "exp") and m3.PHONE_READERS == ("crnn", "ppocrv6")
+
+
+def test_the_band_is_the_spread_over_crnn_alls_seeds_at_least_3():
+    assert m3.store_band([run(50, 0.9), run(51, 0.9), run(52, 0.9)]) == 3        # spread 2: the floor
+    assert m3.store_band([run(44, 0.9), run(52, 0.9), run(49, 0.9)]) == 8
+    with pytest.raises(ValueError):
+        m3.store_band([run(50, 0.9), run(52, 0.9)])                            # all three seeds, or no band
+
+
+def test_the_guard_allows_one_point_under_its_reference():
+    ref = {"real_val_exact": 0.85}
+    assert m3.guard(run(0, 0.84), ref) and m3.guard(run(0, 0.95), ref)      # exactly 1 point under: in
+    assert not m3.guard(run(0, 0.8399), ref)
+
+
+def arms(all_, exp_gen, exp, exact=(0.9, 0.9, 0.9)) -> dict:
+    """Each arm's 3 seeds with these store-val right reads; exact text on real-val by arm."""
+    return {a: [run(r, x) for r in rights] for a, rights, x in zip(m3.R2_ORDER, (all_, exp_gen, exp), exact)}
+
+
+def test_r2_takes_the_highest_mean_on_store_val():
+    assert m3.decide_crnn(arms((40, 41, 42), (50, 51, 52), (30, 30, 30)), band=3) == "exp+gen"
+    assert m3.decide_crnn(arms((40, 41, 42), (30, 31, 32), (50, 51, 52)), band=3) == "exp"
+
+
+def test_r2_a_tie_goes_to_all_then_exp_gen():
+    assert m3.decide_crnn(arms((50, 50, 50), (50, 50, 50), (50, 50, 50)), band=3) == "all"
+    assert m3.decide_crnn(arms((40, 40, 40), (50, 50, 50), (50, 50, 50)), band=3) == "exp+gen"
+
+
+def test_r2_within_the_band_all_then_exp_gen():
+    # exp+gen's mean is 3 over all's: the band's edge counts as within it
+    assert m3.decide_crnn(arms((47, 47, 47), (50, 50, 50), (20, 20, 20)), band=3) == "all"
+    assert m3.decide_crnn(arms((46, 47, 47), (50, 50, 50), (20, 20, 20)), band=3) == "exp+gen"
+    assert m3.decide_crnn(arms((20, 20, 20), (48, 48, 48), (50, 50, 50)), band=3) == "exp+gen"
+
+
+def test_r2_an_arm_that_forgets_expdate_is_out():
+    # all reads the most store-val crops but loses 2 points of exact text on real-val against exp
+    got = arms((60, 60, 60), (50, 50, 50), (40, 40, 40), exact=(0.88, 0.90, 0.90))
+    assert m3.decide_crnn(got, band=3) == "exp+gen"
+
+
+def readers(crnn, ppocr, exact=(0.9, 0.9)) -> dict:
+    return {"crnn": [run(r, exact[0]) for r in crnn], "ppocrv6": [run(r, exact[1]) for r in ppocr]}
+
+
+REF = {"real_val_exact": 0.9}
+
+
+def test_r3_takes_the_highest_mean_on_store_val():
+    assert m3.decide_reader(readers((50, 50, 50), (55, 55, 55)), 3, {"crnn": 2.0, "ppocrv6": 3.0}, REF) == "ppocrv6"
+    assert m3.decide_reader(readers((58, 58, 58), (50, 50, 50)), 3, {"crnn": 3.0, "ppocrv6": 2.0}, REF) == "crnn"
+
+
+def test_r3_a_tie_or_the_band_goes_to_the_faster_reader():
+    assert m3.decide_reader(readers((50, 50, 50), (50, 50, 50)), 3, {"crnn": 2.0, "ppocrv6": 3.0}, REF) == "crnn"
+    assert m3.decide_reader(readers((50, 50, 50), (50, 50, 50)), 3, {"crnn": 3.0, "ppocrv6": 2.0}, REF) == "ppocrv6"
+    assert m3.decide_reader(readers((50, 50, 50), (53, 53, 53)), 3, {"crnn": 2.0, "ppocrv6": 3.0}, REF) == "crnn"
+    assert m3.decide_reader(readers((50, 50, 50), (54, 54, 54)), 3, {"crnn": 2.0, "ppocrv6": 3.0}, REF) == "ppocrv6"
+
+
+def test_r3_never_takes_a_vlm_row():
+    candidates = {**readers((50, 50, 50), (51, 51, 51)), "vlm-crop": [run(60, 0.95)] * 3,
+                  "vlm-photo": [run(62, 0.95)] * 3}
+    ms = {"crnn": 2.0, "ppocrv6": 3.0, "vlm-crop": 0.1, "vlm-photo": 0.1}
+    assert m3.decide_reader(candidates, 3, ms, REF) == "crnn"
+    assert m3.decide_reader({"vlm-crop": [run(60, 0.95)] * 3}, 3, ms, REF) is None
+
+
+def test_r3_a_reader_that_fails_the_guard_is_out_and_none_if_both_do():
+    ms = {"crnn": 2.0, "ppocrv6": 3.0}
+    assert m3.decide_reader(readers((50, 50, 50), (60, 60, 60), exact=(0.9, 0.85)), 3, ms, REF) == "crnn"
+    assert m3.decide_reader(readers((50, 50, 50), (60, 60, 60), exact=(0.8, 0.85)), 3, ms, REF) is None
+
+
+def reads(n_right: int, wrong: list[float], right_score: float = 0.99, none: int = 0) -> list[dict]:
+    """A set's reads: right ones at right_score, wrong ones at the given scores, nones, and
+    two crops whose truth gives no date (never counted)."""
+    return ([{"score": right_score, "outcome": "right"}] * n_right + [{"score": s, "outcome": "wrong"} for s in wrong]
+            + [{"score": 0.5, "outcome": "none"}] * none + [{"score": 0.1, "outcome": None}] * 2)
+
+
+def test_r4_is_the_lowest_confidence_meeting_the_cap_on_each_set():
+    # real-val: 100 dates, so at most 2 wrong; store-val: 50, so at most max(1, 1.0) = 1
+    got = m3.threshold({"real-val": reads(97, [0.2, 0.3, 0.4]), "store-val": reads(48, [0.25, 0.6])})
+    assert got == 0.3           # keeps real-val's 0.3 and 0.4 (2) and store-val's 0.6 (1)
+    assert m3.threshold({"real-val": reads(98, [0.2, 0.3]), "store-val": reads(49, [0.6])}) == 0.0
+
+
+def test_r4_holds_per_set_not_pooled():
+    # pooled, 0.0 would pass (3 wrong in 150 dates under 2%), but store-val alone holds 2 wrong of 50
+    sets = {"real-val": reads(99, [0.9]), "store-val": reads(48, [0.4, 0.5])}
+    assert m3.threshold(sets) == 0.5
+    assert m3.threshold({"pooled": reads(99, [0.9]) + reads(48, [0.4, 0.5])}) == 0.0
+
+
+def test_r4_keeps_nothing_when_even_the_most_confident_reads_are_too_wrong():
+    got = m3.threshold({"store-val": reads(10, [1.0, 1.0], right_score=1.0)})
+    assert got > 1.0
+    assert m3.threshold({"store-val": reads(10, [1.0], right_score=1.0)}) == 0.0     # 1 wrong is allowed
+
+
+def photos(right: int, wrong: int, none: int, set_: str = "store-val") -> list[dict]:
+    return ([{"set": set_, "outcome": "right"}] * right + [{"set": set_, "outcome": "wrong"}] * wrong
+            + [{"set": set_, "outcome": "none"}] * none)
+
+
+def test_r5_the_strip_stays_if_it_adds_more_right_than_wrong_and_at_most_one_wrong():
+    before = photos(20, 1, 13)
+    assert m3.adopt_strip(before, photos(23, 2, 9))            # +3 right, +1 wrong
+    assert not m3.adopt_strip(before, photos(24, 3, 7))        # +2 wrong: too many
+    assert not m3.adopt_strip(before, photos(21, 2, 11))       # as many right as wrong
+    assert not m3.adopt_strip(before, photos(20, 1, 13))       # adds nothing
+    assert m3.adopt_strip(before, photos(21, 1, 12))
+
+
+def test_r6_the_most_right_reads_within_both_caps_a_tie_to_the_higher_threshold():
+    # B's wrong reads on store-val: 2; real-val: 100 photos, at most 2 wrong
+    rows = {0.01: photos(30, 3, 1) + photos(95, 2, 3, "real-val"),         # store-val over B's
+            0.05: photos(29, 2, 3) + photos(94, 3, 3, "real-val"),         # real-val over its cap
+            0.1: photos(28, 2, 4) + photos(93, 2, 5, "real-val"),          # 121 right
+            0.2: photos(27, 1, 6) + photos(94, 1, 5, "real-val"),          # 121 right, the higher threshold
+            0.3: photos(25, 0, 9) + photos(90, 0, 10, "real-val")}
+    assert m3.detector_threshold(rows, b_wrong=2) == 0.2
+    assert m3.detector_threshold({0.1: photos(1, 9, 0)}, b_wrong=2) is None
+
+
+# --- The GPU smokes (S9): what passing means, fixed before they run ----------------------------
+
+def ctc_record(**kw) -> dict:
+    record = {"result": {"history": [{"loss": 6.0}, {"loss": 4.0}, {"loss": 3.1}]},
+              "export": {"passed": True, "parity": 1.0}, "config": {"amp": True}}
+    return {**record, **kw}
+
+
+def test_a_ctc_smoke_passes_when_it_trained_exported_and_its_loss_fell():
+    assert m3.ctc_smoke(ctc_record()) is None
+    assert "loss" in m3.ctc_smoke(ctc_record(result={"history": [{"loss": 3.0}, {"loss": 3.2}]}))
+    assert "export" in m3.ctc_smoke(ctc_record(export={"passed": False, "parity": 0.9}))
+    assert "non-finite" in m3.ctc_smoke({"failed": {"non_finite": {"step": 34}}, "config": {"amp": True}})
+    assert "didn't finish" in m3.ctc_smoke({"config": {"amp": True}})
+    assert "didn't finish" in m3.ctc_smoke(ctc_record(status="failed"))
+
+
+def test_a_vlm_smoke_passes_when_it_ended_and_its_probe_loss_fell():
+    ok = {"ended": "2026-12-02T10:00:00", "probe": {"before": 0.66, "after": 0.15}}
+    assert m3.vlm_smoke(ok) is None
+    assert "probe" in m3.vlm_smoke({**ok, "probe": {"before": 0.66, "after": 0.70}})
+    assert "didn't finish" in m3.vlm_smoke({"probe": {}})
+    assert "non-finite" in m3.vlm_smoke({**ok, "failed": {"non_finite": True, "step": 3}})
+
+
+# --- The decisions file: the chain adds the band, R2 and R3 to what S2 and S6 wrote ----------
+
+@pytest.fixture
+def m3_runs(monkeypatch, tmp_path):
+    """results/runs/ under tmp_path, with S2's and S6's decisions already in m3-decisions.json."""
+    import json
+    from bestbefore import runs
+    monkeypatch.setattr(runs, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(m3, "DECISIONS_PATH", tmp_path / "runs" / "m3-decisions.json")
+    monkeypatch.setattr(m3, "LAPTOP_MS_PATH", tmp_path / "runs" / "m3-laptop-ms.json")
+    (tmp_path / "runs").mkdir()
+    m3.DECISIONS_PATH.write_text(json.dumps({"crop_recipe": {"pad": 0.0, "run": "x"},
+                                             "ppocr_route": {"route": "pytorch"}}))
+    return tmp_path / "runs"
+
+
+def scored_run(name: str, right: int, exact: int, reader: str = "crnn") -> None:
+    """A finished, exported CTC run with its crop suites scored: store-val's right reads,
+    real-val's exact texts of 187."""
+    from bestbefore import runs
+    run_dir = runs.start_run(f"m3-{name}", {"reader": reader, "amp": True, "pad": 0.0})
+    runs.update_run(run_dir, result={"history": []}, export={"passed": True, "onnx": "/x/reader.onnx"})
+    tally = {"store-val": {"all": {"n": 63, "right": right, "exact": 0}},
+             "real-val": {"all": {"n": 187, "right": 0, "exact": exact}}}
+    runs.write_json(run_dir / m3.SUITES_FILE, {"suites": {s: {"tally": t} for s, t in tally.items()}})
+
+
+def test_decisions_come_as_their_inputs_complete_and_keep_s2s_and_s6s(m3_runs):
+    import json
+    assert set(m3.decisions()) == {"crop_recipe", "ppocr_route"}
+    for s, right in zip(m3.SEEDS, (50, 52, 51)):
+        scored_run(f"crnn-all-s{s}", right, 170)
+    got = m3.decisions()
+    assert got["band"]["band"] == 3 and got["band"]["store_val_right"] == [50, 52, 51]
+    assert "R2" not in got and got["crop_recipe"] == {"pad": 0.0, "run": "x"}
+    m3.DECISIONS_PATH.write_text(json.dumps(got))               # as the chain saves them
+    for arm, rights in (("exp+gen", (40, 41, 42)), ("exp", (30, 30, 30))):
+        for s, right in zip(m3.SEEDS, rights):
+            scored_run(f"crnn-{arm}-s{s}", right, 170)
+    got = m3.decisions()
+    assert got["R2"]["arm"] == "all" and got["R2"]["band"] == 3
+    for s in m3.SEEDS:
+        scored_run(f"ppocrv6-ft-s{s}", 60, 175, reader="ppocrv6")
+    got = m3.decisions()
+    assert "R3" not in got                                       # waits for the laptop's milliseconds (S10)
+    m3.LAPTOP_MS_PATH.write_text(json.dumps({"crnn": 2.1, "ppocrv6": 2.6}))
+    assert m3.decisions()["R3"]["reader"] == "ppocrv6"
+
+
+def test_the_band_is_fixed_once_written(m3_runs):
+    import json
+    for s, right in zip(m3.SEEDS, (50, 58, 51)):
+        scored_run(f"crnn-all-s{s}", right, 170)
+    first = m3.decisions()
+    m3.DECISIONS_PATH.write_text(json.dumps(first))
+    from bestbefore import runs
+    seed_1 = m3.finished_run("crnn-all-s1")                     # scored again, another count: the band stays
+    record = runs.read_json(seed_1 / m3.SUITES_FILE)
+    record["suites"]["store-val"]["tally"]["all"]["right"] = 50
+    runs.write_json(seed_1 / m3.SUITES_FILE, record)
+    assert m3.scored("crnn-all-s1")["store_val_right"] == 50
+    assert m3.decisions()["band"] == first["band"] and first["band"]["band"] == 8

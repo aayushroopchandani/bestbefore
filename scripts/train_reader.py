@@ -6,6 +6,8 @@
     python scripts/train_reader.py --reader ppocrv6 --arm all --seed 0              # the fine-tune (S6's PyTorch route)
     python scripts/train_reader.py --reader ppocrv6 --smoke --device cpu --threads 22 --no-amp
     python scripts/train_reader.py --loader-only --arm all --workers 16 --batches 300
+    python scripts/train_reader.py --reader crnn --arm all --seed 0 --budget 100000 --name m3-crnn-smoke-gpu
+                                                                     # the chain's GPU smoke (S9)
 
 A run trains on its arm's mix (reader/data.py), scores m3.EVALS checkpoints
 on real-val and synth-val-v2, keeps the best, and ends by exporting it to
@@ -23,6 +25,13 @@ steps under half the first tenth's) and the ONNX parity holds. PP-OCRv6's
 it passes when the CTC loss on m3.PROBE_CROPS crops of the mix is lower
 after the steps than before (the route's third condition) and the parity
 holds. A pretrained model's training loss needn't halve in 200 steps.
+
+The chain (scripts/m3_chain.py, S9) names its runs with --name (its GPU
+smoke, 1% of the budget; PP-OCRv6's fine-tune, m3-ppocrv6-ft-s<seed>), and
+runs a CRNN run that a non-finite step stopped again once in float32, with
+--no-amp and --retry-of naming the attempt it follows. Every run writes
+progress.json beside its run.json (runs.Progress), which the chain's
+watchdog reads.
 
 --loader-only times the training stream alone, as the GPU job will run it
 (--workers loader workers, no model), after a warm-up, and LMDB's random
@@ -131,6 +140,8 @@ def main() -> None:
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--no-amp", action="store_true", help="float32 throughout (if bf16 fails on a CPU)")
     parser.add_argument("--root", type=Path, help="where the piles are (default $GENERATED_DIR/m3/crops)")
+    parser.add_argument("--name", help="the run's name (default m3-<reader>-<arm>-s<seed>; the chain names its own)")
+    parser.add_argument("--retry-of", help="the attempt this run retries (the chain's float32 retry): recorded")
     args = parser.parse_args()
 
     if m3.VISIBLE_MIN is None:
@@ -150,7 +161,8 @@ def main() -> None:
     config = {**asdict(cfg), "steps": cfg.steps, "recipe": recipe, "piles": pile_hashes(root, names),
               "parse_sha256": m3.check_parser(), "visibility_code": data.visibility_code(),
               "root": str(root), "host": os.uname().nodename, "cpus": len(os.sched_getaffinity(0))
-              if hasattr(os, "sched_getaffinity") else os.cpu_count(), "smoke": args.smoke}
+              if hasattr(os, "sched_getaffinity") else os.cpu_count(), "smoke": args.smoke,
+              "retry_of": args.retry_of}
     if args.loader_only:
         run_dir = runs.start_run(f"m3-loader-{cfg.arm}", config, seed=cfg.seed)
         result = loader_only(cfg, root, args.batches)
@@ -158,14 +170,15 @@ def main() -> None:
         print(f"loader: {result}", flush=True)
         return
 
-    name = f"m3-{cfg.reader}-smoke-cpu" if args.smoke else f"m3-{cfg.reader}-{cfg.arm}-s{cfg.seed}"
+    name = args.name or (f"m3-{cfg.reader}-smoke-cpu" if args.smoke else f"m3-{cfg.reader}-{cfg.arm}-s{cfg.seed}")
     run_dir = runs.start_run(name, config, seed=cfg.seed)
     checkpoints = checkpoint_dir() / "m3" / run_dir.name
     runs.update_run(run_dir, checkpoints=str(checkpoints))
     print(f"run {run_dir}", flush=True)
     t0 = time.perf_counter()
     try:
-        summary = train.run(cfg, root, checkpoints, say=lambda s: print(s, flush=True))
+        summary = train.run(cfg, root, checkpoints, say=lambda s: print(s, flush=True),
+                            progress=runs.Progress(run_dir))
     except train.NonFinite as e:
         report = e.args[0]
         runs.update_run(run_dir, failed={"non_finite": report}, seconds=round(time.perf_counter() - t0, 1))

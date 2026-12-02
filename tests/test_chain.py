@@ -169,6 +169,49 @@ def test_the_watchdog_lets_a_run_that_writes_epochs_finish(runs_dir, tmp_path):
     assert mx.progress("a-s0", started) == (True, 4)
 
 
+# A stand-in for M3's trainers (train_reader.py, train_vlm.py): they write no
+# results.csv, only their run.json and then progress.json, its step rising
+# every 0.4 s; or, hung, the first step and nothing after; or, failing, exit 3.
+STEPS = """
+import json, sys, time
+from datetime import datetime
+from pathlib import Path
+runs_dir, how = Path(sys.argv[1]), sys.argv[2]
+run_dir = runs_dir / f"{datetime.now():%Y%m%d-%H%M%S}-mx-a-s0"
+run_dir.mkdir(parents=True)
+(run_dir / "run.json").write_text(json.dumps({"config": {}}))
+for step in range(0, 5):
+    (run_dir / "progress.json").write_text(json.dumps({"step": step, "steps": 4}))
+    if how == "hung":
+        time.sleep(60)
+    if how == "fails":
+        sys.exit(3)
+    time.sleep(0.4)
+"""
+
+
+def steps_taken(run_dir):
+    """How far an M3-style run has got: its progress.json's step."""
+    record = runs.read_json(run_dir / "progress.json")
+    return (False, 0) if record is None else (True, record["step"])
+
+
+def test_a_chain_may_measure_progress_its_own_way(runs_dir):
+    mx = made_up(stall=1.0, poll=0.2, measure=steps_taken, unit="step")
+    started = time.time()
+    proc = subprocess.Popen([sys.executable, "-c", STEPS, str(runs_dir), "steps"], start_new_session=True)
+    assert mx.watch(proc, "a-s0", started) is None              # 2 s of steps outlast a 1 s stall
+    assert mx.progress("a-s0", started) == (True, 4)
+    why = mx.train([sys.executable, "-c", STEPS, str(runs_dir), "hung"], "a-s0")
+    assert why == "watchdog: no progress for 0.000277778 hours, in step 1"
+    record = runs.read_json(run_dirs("a-s0")[-1] / "run.json")
+    assert (record["status"], record["failure"]) == ("failed", why)
+    time.sleep(1.1)                                             # the next attempt's own second
+    assert mx.train([sys.executable, "-c", STEPS, str(runs_dir), "fails"], "a-s0") == "-c exited with 3"
+    # M2's and M2b's chains still read Ultralytics' results.csv, by epochs
+    assert made_up().measure is chain.ultralytics_progress and made_up().unit == "epoch"
+
+
 def test_score_says_why_a_scoring_command_failed(tmp_path):
     script = tmp_path / "score_it.py"
     script.write_text("import sys, time\nif sys.argv[1] == 'slow':\n    time.sleep(30)\nsys.exit(int(sys.argv[1]))\n")

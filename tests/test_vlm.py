@@ -857,3 +857,58 @@ def test_what_the_grammar_changed_is_listed_photo_by_photo(tmp_path, load_script
     assert record["grammar_diff"]["real-val"]["answers_changed"] == 1
     listed = runs.read_json(tmp_path / "held" / "grammar-diff.json")
     assert [r["key"] for r in listed["real-val"]] == ["a"]
+
+
+# --- The chain's GPU smokes (S9) -----------------------------------------------------------------
+
+def test_the_gpu_smokes_are_named_apart_from_s7s_cpu_smokes(load_script):
+    name = load_script("train_vlm").run_name
+    assert name("photos", smoke=True, seed=0, device="cpu") == "m3-vlm-smoke"            # S7's
+    assert name("crops", smoke=True, seed=0, device="cpu") == "m3-vlm-crop-smoke"        # S7b's
+    assert name("photos", smoke=True, seed=0, device="cuda") == "m3-vlm-smoke-gpu"
+    assert name("crops", smoke=True, seed=0, device="cuda") == "m3-vlm-crop-smoke-gpu"
+    assert name("photos", smoke=False, seed=0, device="cuda") == "m3-vlm-ft-s0"
+    assert name("crops", smoke=False, seed=1, device="cuda") == "m3-vlm-crop-ft-s1"
+
+
+def test_a_gpu_smoke_trains_on_the_fine_tunes_micro_batches(load_script):
+    train_vlm = load_script("train_vlm")
+    recipe = train_vlm.recipe_for
+    assert (recipe("photos", True, "cpu")["micro"], recipe("photos", True, "cpu")["accum"]) == (1, 2)   # S7's
+    assert recipe("photos", True, "cuda") == recipe("photos", False, "cuda") == train_vlm.RECIPE
+    assert recipe("crops", True, "cuda")["micro"] == recipe("crops", False, "cuda")["micro"] == 16
+
+
+def test_a_gpu_smoke_meets_the_fine_tunes_peak_memory_first(load_script):
+    """Its first step takes the set's largest photos, the store's (the
+    cap's 1,850 visual tokens), the rest keeping their order."""
+    largest_first = load_script("train_vlm").largest_first
+    kinds = ["gen", "store", "expdate-real", "store", "gen", "store"]
+    assert largest_first([0, 2, 1, 4, 3, 5, 1], kinds, 2) == [1, 3, 0, 2, 4, 5, 1]
+    assert largest_first([0, 2, 4], kinds, 2) == [0, 2, 4]               # no store photo: as it was
+
+
+def test_a_smoke_writes_its_progress_beside_its_record(tiny_model, processor, load_script, monkeypatch, tmp_path):
+    """train_vlm.py train --smoke end to end on the tiny model (one step):
+    its name, progress.json for the chain's watchdog, its probe and its end."""
+    import json
+    pytest.importorskip("peft")
+    from bestbefore import runs
+    train_vlm = load_script("train_vlm")
+    with vlm.Writer(tmp_path / "set", batch=4) as w:
+        for i in range(4):
+            w.add(vlm.encode(_image(i)), vlm.Answer(Expiry(2027, i + 1), None), "gen", f"g/{i}.jpg#b0", {})
+    monkeypatch.setattr(runs, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setenv("CHECKPOINT_DIR", str(tmp_path / "ckpt"))
+    monkeypatch.setattr(train_vlm, "load_model", lambda device, dtype: (tiny_model, processor))
+    monkeypatch.setattr(train_vlm, "validate", lambda *a, **k: {})
+    monkeypatch.setattr(train_vlm, "SMOKE", {"steps": 1, "micro": 1, "accum": 1, "probe": 1, "val": 0})
+    monkeypatch.setattr("sys.argv", ["train_vlm.py", "train", "--smoke", "--device", "cpu", "--threads", "2",
+                                     "--workers", "0", "--set", str(tmp_path / "set")])
+    train_vlm.main()
+    (run,) = (tmp_path / "runs").iterdir()
+    assert run.name.endswith("-m3-vlm-smoke")
+    assert runs.read_progress(run) == (True, 1)
+    record = json.loads((run / "run.json").read_text())
+    assert record["config"]["steps"] == 1 and record["config"]["smoke"] is True
+    assert set(record["probe"]) == {"before", "after"} and "ended" in record

@@ -29,6 +29,11 @@ keeps its last adapter: one epoch, no checkpoint chosen.
 of 1, the loss on PROBE examples (held apart from the steps) before and
 after, and 2 photos of each validation set answered; then `merge` and the
 GGUF path (m3_cpu.sbatch vlm-smoke) prove a trained adapter converts.
+On a GPU (the chain's smoke, S9: the loop's first GPU run) --smoke keeps
+the fine-tune's own micro-batches, 4 x 4 (the crop arm's 16), and its first
+step takes the set's largest photos, the store's, so it meets the
+fine-tune's peak memory and speed in bf16; its run is named apart from the
+CPU smoke's (run_name: -gpu).
 
 --task crops, the crop arm (decision 23): the same loop and recipe, each
 example a crop of the CTC readers' own stream (data.Stream's draw and cut:
@@ -47,7 +52,8 @@ read, then merge and convert (m3_cpu.sbatch vlm-crop-smoke).
 
 The adapter has seen store photos: the checkpoint folder is owner-only
 (umask 077), and per-photo answers on store-val stay in it. results/runs/
-gets counts only.
+gets counts only, and progress.json (runs.Progress), which the chain's
+watchdog reads.
 """
 from __future__ import annotations
 
@@ -80,6 +86,37 @@ CROP_RECIPE = {**{k: v for k, v in RECIPE.items() if k != "epochs"}, "micro": 16
 CROP_SMOKE = {"steps": 6, "micro": 16, "probe": 32, "val": 8}
 CROP_EVAL_BATCH = 32            # crops read at once at a checkpoint (left-padded)
 PROBE_SEED = 1000               # added to the run's seed, as reader/train.py's: the probe isn't the stream's draw
+
+
+def run_name(task: str, smoke: bool, seed: int, device: str) -> str:
+    """A run's name: the fine-tune's m3-vlm-ft-s<seed> (the crop arm's
+    m3-vlm-crop-ft-s<seed>); S7's and S7b's CPU smokes m3-vlm-smoke and
+    m3-vlm-crop-smoke; the chain's GPU smokes the same with -gpu, so the
+    chain never takes a CPU smoke for its own (S9)."""
+    base = "m3-vlm-crop" if task == "crops" else "m3-vlm"
+    if not smoke:
+        return f"{base}-ft-s{seed}"
+    return f"{base}-smoke" + ("-gpu" if device == "cuda" else "")
+
+
+def recipe_for(task: str, smoke: bool, device: str) -> dict:
+    """The recipe a run trains with: the arm's own; a CPU smoke with
+    SMOKE's (CROP_SMOKE's) micro-batches; a GPU smoke with the fine-tune's,
+    whose memory and speed it is there to meet (S9)."""
+    recipe = dict(CROP_RECIPE if task == "crops" else RECIPE)
+    if smoke and device == "cpu":
+        recipe.update({"micro": CROP_SMOKE["micro"]} if task == "crops"
+                      else {"micro": SMOKE["micro"], "accum": SMOKE["accum"]})
+    return recipe
+
+
+def largest_first(order: list[int], kinds: list[str], n: int) -> list[int]:
+    """`order` with its first n store examples moved to the front, the
+    rest in their order: the store's photos are the set's largest (the
+    cap's 1,850 visual tokens, S7), so a GPU smoke's first step meets the
+    fine-tune's peak memory."""
+    store = [k for k, i in enumerate(order) if kinds[i] == "store"][:n]
+    return [order[k] for k in store] + [i for k, i in enumerate(order) if k not in set(store)]
 
 
 def base_dir() -> Path:
@@ -322,7 +359,11 @@ def photo_task(args, recipe: dict, processor, pad_id: int, device: str) -> Task:
     per_step = recipe["micro"] * recipe["accum"]
     probe = None
     if args.smoke:
-        probe_order, order = order[:SMOKE["probe"]], order[SMOKE["probe"]:SMOKE["probe"] + SMOKE["steps"] * per_step]
+        probe_order, order = order[:SMOKE["probe"]], order[SMOKE["probe"]:]
+        if device == "cuda":            # the GPU smoke: the fine-tune's peak memory first (S9), and none
+            held = set(probe_order)     # of the probe's records among its steps (the store's repeat)
+            order = largest_first([i for i in order if i not in held], kinds, per_step)
+        order = order[:SMOKE["steps"] * per_step]
         probe = Examples(root, probe_order, processor)
     steps = SMOKE["steps"] if args.smoke else math.ceil(len(order) / per_step)
     evals = sorted({round(steps * k / EVALS) for k in range(1, EVALS + 1)}) if not args.smoke else [steps]
@@ -330,7 +371,7 @@ def photo_task(args, recipe: dict, processor, pad_id: int, device: str) -> Task:
     dataset = Examples(root, order, processor)
     batches = loader(dataset, recipe["micro"], args.workers if args.workers is not None else
                      (2 if device == "cpu" else WORKERS), pad_id)
-    return Task("m3-vlm-smoke" if args.smoke else f"m3-vlm-ft-s{args.seed}", steps, recipe["micro"], recipe["accum"],
+    return Task(run_name("photos", args.smoke, args.seed, device), steps, recipe["micro"], recipe["accum"],
                 evals, batches,
                 lambda model, proc, step, out: validate(model, proc, SMOKE["val"] if args.smoke else None, out, step),
                 "last", {"examples_listed": len(order), "set": str(root), "set_made": manifest.get("made"),
@@ -359,7 +400,7 @@ def crop_task(args, recipe: dict, processor, pad_id: int, device: str) -> Task:
         hashes[name] = {"manifest": piles.sha256_file(root / name / "manifest.json")}
         if name in piles.VISIBILITY_FILTERED:
             hashes[name]["visibility"] = piles.sha256_file(root / name / data.VISIBILITY_RECORD)
-    return Task("m3-vlm-crop-smoke" if args.smoke else f"m3-vlm-crop-ft-s{args.seed}", steps, recipe["micro"],
+    return Task(run_name("crops", args.smoke, args.seed, device), steps, recipe["micro"],
                 recipe["accum"], evals, batches,
                 lambda model, proc, step, out: read_suites(model, proc, suites, CROP_EVAL_BATCH),
                 "best", {"crops": str(root), "pad": pad, "crop_recipe": used, "visible_min": m3.VISIBLE_MIN,
@@ -377,14 +418,7 @@ def train(args) -> None:
         torch.set_num_threads(args.threads or os.cpu_count())
     dtype = torch.float32 if device == "cpu" or args.fp32 else torch.bfloat16
     crops = args.task == "crops"
-    if crops:
-        recipe = dict(CROP_RECIPE)
-        if args.smoke:
-            recipe.update(micro=CROP_SMOKE["micro"])
-    else:
-        recipe = dict(RECIPE)
-        if args.smoke:
-            recipe.update(micro=SMOKE["micro"], accum=SMOKE["accum"])
+    recipe = recipe_for(args.task, args.smoke, device)
 
     t0 = time.time()
     model, processor = load_model(device, dtype)
@@ -400,6 +434,7 @@ def train(args) -> None:
                             seed=args.seed)
     out = checkpoint_dir() / "m3" / "vlm" / record.name
     out.mkdir(parents=True)
+    progress = runs.Progress(record)    # the chain's watchdog reads it (S9)
 
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.config.use_cache = False
@@ -421,6 +456,7 @@ def train(args) -> None:
     drawn: Counter = Counter()
     best = None
     t_train, wait = time.time(), 0.0
+    progress(0, task.steps)
     for step in range(task.steps):
         for g in opt.param_groups:
             g["lr"] = lr_at(step, task.steps, recipe["lr"], recipe["warmup"])
@@ -445,6 +481,7 @@ def train(args) -> None:
         norm = torch.nn.utils.clip_grad_norm_(params, recipe["clip"]).item()
         opt.step()
         opt.zero_grad(set_to_none=True)
+        progress(step + 1, task.steps)
         log.append({"step": step + 1, "loss": round(step_loss, 5), "lr": opt.param_groups[0]["lr"],
                     "grad_norm": round(norm, 4)})
         if (step + 1) % (1 if args.smoke else 20) == 0:

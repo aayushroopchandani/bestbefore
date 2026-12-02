@@ -262,9 +262,11 @@ class Log:
     widest: int = 0                     # the widest batch, px
 
 
-def run(cfg: Config, root: Path, checkpoints: Path, say=print) -> dict:
+def run(cfg: Config, root: Path, checkpoints: Path, say=print, progress=None) -> dict:
     """Train one reader on its arm; the best checkpoint (and the last) into
-    `checkpoints`. Returns the run's summary for its record."""
+    `checkpoints`. Returns the run's summary for its record. `progress(step,
+    steps)`, if given, hears of step 0 as the loop starts and of every step
+    done (runs.Progress: the chain's watchdog reads it, S9)."""
     torch.manual_seed(cfg.seed)
     if cfg.threads:
         torch.set_num_threads(cfg.threads)
@@ -296,6 +298,8 @@ def run(cfg: Config, root: Path, checkpoints: Path, say=print) -> dict:
             f"({time.perf_counter() - t:.0f} s)")
     batches = iter(loader)
     model.train()
+    if progress:
+        progress(0, cfg.steps)
     try:
         for step in range(cfg.steps):
             t0 = time.perf_counter()
@@ -319,6 +323,8 @@ def run(cfg: Config, root: Path, checkpoints: Path, say=print) -> dict:
             log.infeasible += infeasible
             log.drawn.update(mix.names[p] for p in batch["piles"].tolist())
             window.append(value)
+            if progress:                # outside the timings: a write on Lustre can stall
+                progress(step + 1, cfg.steps)
             if (step + 1) % cfg.log_every == 0 or step + 1 == cfg.steps:
                 seconds = log.train_seconds + log.wait_seconds
                 entry = {"step": step + 1, "loss": float(np.mean(window)), "lr": schedule.get_last_lr()[0],

@@ -15,7 +15,9 @@ its decisions (a Chain); the rest is here:
   (training starting, after the label scan and RAM cache, or a new
   results.csv row) is stopped and marked failed in its run.json. A task
   that failed MAX_FAILURES times is left for a person
-  (results/runs/<milestone>-failures/).
+  (results/runs/<milestone>-failures/). A milestone whose trainers write no
+  results.csv measures progress its own way (`measure`: M3's progress.json
+  steps, docs/m3-date-reader.md, S9).
 - A task starts only if MARGIN times its estimate fits in the job's time left.
 - Nothing to do: the job ends, unless the milestone gives a reason to wait
   (M2: the other job running the pilot). With tasks left, it submits its
@@ -96,6 +98,17 @@ def never(current: dict) -> None:
     return None
 
 
+def ultralytics_progress(run_dir: Path) -> tuple[bool, int]:
+    """How far an Ultralytics run has got: whether training has started
+    (its run.json gains `applied` after the label scan and RAM cache), and
+    how many epochs its results.csv holds."""
+    applied = (read_json(run_dir / "run.json") or {}).get("applied")
+    if not applied:
+        return False, 0
+    csv = Path(applied["save_dir"]) / "results.csv"
+    return True, max(0, len(csv.read_text().splitlines()) - 1) if csv.exists() else 0
+
+
 @dataclass(frozen=True)
 class Chain:
     """One milestone's chain: its name, its GPU job, and the parts its
@@ -118,6 +131,8 @@ class Chain:
     wait_poll: float = 0                            # checking this often
     stall: float = STALL
     poll: float = POLL
+    measure: Callable[[Path], tuple[bool, int]] = ultralytics_progress   # an attempt's progress: (started, count)
+    unit: str = "epoch"                             # what `measure` counts, as the watchdog says it
     max_failures: int = MAX_FAILURES
     margin: float = MARGIN
     width: int = 26                                 # the dry run's column of task names
@@ -185,14 +200,11 @@ class Chain:
         return None
 
     def progress(self, run: str, launched: float) -> tuple[bool, int]:
-        """How far this attempt has got: whether training has started (after
-        the label scan and RAM cache), and how many epochs results.csv holds."""
+        """How far this attempt has got, by the milestone's `measure`:
+        whether training has started, and how many epochs (steps) it has
+        done."""
         run_dir = self.attempt_dir(run, launched)
-        applied = (read_json(run_dir / "run.json") or {}).get("applied") if run_dir else None
-        if not applied:
-            return False, 0
-        csv = Path(applied["save_dir"]) / "results.csv"
-        return True, max(0, len(csv.read_text().splitlines()) - 1) if csv.exists() else 0
+        return self.measure(run_dir) if run_dir is not None else (False, 0)
 
     def watch(self, proc: subprocess.Popen, run: str, launched: float) -> str | None:
         """Wait for a training run; None if it finished, else why it failed.
@@ -201,7 +213,8 @@ class Chain:
         while True:
             try:
                 code = proc.wait(timeout=self.poll)
-                return None if code == 0 else f"train_detector.py exited with {code}"
+                script = Path(proc.args[1]).name if len(proc.args) > 1 else "training"
+                return None if code == 0 else f"{script} exited with {code}"
             except subprocess.TimeoutExpired:
                 pass
             now = self.progress(run, launched)
@@ -209,8 +222,9 @@ class Chain:
                 seen, since = now, time.time()
             elif time.time() - since > self.stall:
                 stop(proc)
-                started, epochs = seen
-                where = f"after epoch {epochs}" if epochs else ("in epoch 1" if started else "in setup")
+                started, count = seen
+                where = (f"after {self.unit} {count}" if count
+                         else (f"in {self.unit} 1" if started else "in setup"))
                 return f"watchdog: no progress for {self.stall / 3600:g} hours, {where}"
 
     def train(self, cmd: list[str], run: str) -> str | None:

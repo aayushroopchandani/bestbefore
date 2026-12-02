@@ -9,6 +9,7 @@ import os
 import platform
 import subprocess
 import sys
+import time
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
@@ -107,3 +108,31 @@ def code_sha256(*modules) -> dict[str, str]:
         with open(module.__file__, "rb") as f:
             hashes[module.__name__] = hashlib.file_digest(f, "sha256").hexdigest()
     return hashes
+
+
+PROGRESS_FILE = "progress.json"
+PROGRESS_EVERY = 60.0           # seconds between writes: the chain's watchdog waits hours, not seconds
+
+
+class Progress:
+    """A run's progress.json, for a GPU chain's watchdog: its step and how
+    many it will take (M3's trainers write no results.csv; S9). The first
+    call writes at once, later ones at most every `every` seconds (a write
+    on Lustre can stall for seconds), the last step always."""
+
+    def __init__(self, run_dir: Path, every: float = PROGRESS_EVERY):
+        self.path, self.every, self.last = run_dir / PROGRESS_FILE, every, None
+
+    def __call__(self, step: int, steps: int) -> None:
+        now = time.monotonic()
+        if step < steps and self.last is not None and now - self.last < self.every:
+            return
+        write_json(self.path, {"step": step, "steps": steps, "at": datetime.now().isoformat(timespec="seconds")})
+        self.last = now
+
+
+def read_progress(run_dir: Path) -> tuple[bool, int]:
+    """How far a run has got by its progress.json: whether its loop has
+    started, and the last step it wrote."""
+    record = read_json(run_dir / PROGRESS_FILE)
+    return (False, 0) if record is None else (True, int(record["step"]))

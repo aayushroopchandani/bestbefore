@@ -45,3 +45,23 @@ def test_run_records_are_replaced_whole(monkeypatch, tmp_path):
     assert record["status"] == "finished" and record["path"] == str(tmp_path)
     assert record["config"] == {"a": 1} and isinstance(record["git_dirty"], bool)
     assert [p.name for p in run_dir.iterdir()] == ["run.json"]       # no temporary file left
+
+
+def test_progress_is_written_at_most_every_few_seconds_and_always_at_the_end(monkeypatch, tmp_path):
+    """M3's trainers write progress.json for the chain's watchdog (S9): the
+    first step at once, then at most once a `every` seconds, the last always."""
+    clock = [1000.0]
+    monkeypatch.setattr(runs.time, "monotonic", lambda: clock[0])
+    progress = runs.Progress(tmp_path, every=60)
+    assert runs.read_progress(tmp_path) == (False, 0)
+    progress(0, 10)
+    assert runs.read_progress(tmp_path) == (True, 0)
+    clock[0] += 30
+    progress(4, 10)
+    assert runs.read_progress(tmp_path) == (True, 0)             # 30 s since the last: not yet
+    clock[0] += 31
+    progress(5, 10)
+    assert json.loads((tmp_path / "progress.json").read_text())["step"] == 5
+    progress(10, 10)                                             # the last step, however soon
+    assert runs.read_progress(tmp_path) == (True, 10)
+    assert json.loads((tmp_path / "progress.json").read_text())["steps"] == 10
