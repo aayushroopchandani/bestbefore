@@ -35,13 +35,33 @@ interface GpuAdapterLike {
   features?: Iterable<string>;
 }
 
+interface BatteryLike {
+  level: number;
+  charging: boolean;
+}
+
+/** The battery's level (0 to 1) and whether it is charging, where the
+ *  browser tells (Chrome on Android does; no WebKit browser has the API):
+ *  Decision 13 benches unplugged, and the record shows it. Null otherwise. */
+export async function batteryState(nav: { getBattery?: () => Promise<BatteryLike> }): Promise<BatteryLike | null> {
+  if (!nav.getBattery) return null;
+  try {
+    const battery = await nav.getBattery();
+    return { level: battery.level, charging: battery.charging };
+  } catch {
+    return null;
+  }
+}
+
 /** What the record says about the device: browser, cores, memory, screen,
- *  cross-origin isolation, and WebGPU's adapter as the page sees it. */
+ *  cross-origin isolation, WebGPU's adapter as the page sees it, and the
+ *  battery when read (a bench reads it as it starts, after its rest). */
 export async function deviceInfo(): Promise<Record<string, unknown>> {
   const nav = navigator as Navigator & {
     deviceMemory?: number;
     userAgentData?: UAData;
     gpu?: { requestAdapter: () => Promise<GpuAdapterLike | null> };
+    getBattery?: () => Promise<BatteryLike>;
   };
   let uaData: Record<string, unknown> | null = null;
   if (nav.userAgentData?.getHighEntropyValues) {
@@ -67,5 +87,6 @@ export async function deviceInfo(): Promise<Record<string, unknown>> {
     userAgent: navigator.userAgent, uaData, cores: navigator.hardwareConcurrency,
     memoryGB: nav.deviceMemory ?? null, crossOriginIsolated, webgpu,
     screen: { width: screen.width, height: screen.height, dpr: devicePixelRatio },
+    battery: await batteryState(nav),
   };
 }
