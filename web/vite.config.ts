@@ -28,7 +28,13 @@ const headers = {
 };
 // xfwd: the API gets the browser's address, and gives store photos only to this laptop.
 const proxy = { "/api": { target: "http://127.0.0.1:8765", xfwd: true } };
-const serve = { host: true, port: 5180, strictPort: true, proxy, headers };
+// LIVE_HTTP=1 (S4): plain HTTP on 127.0.0.1:5181 only, never on the Wi-Fi, for
+// the laptop's benches in the desktop app's own browser pane, which refuses the
+// self-signed certificate. A localhost page is a secure context without TLS, so
+// cross-origin isolation and WebGPU work there; the laptop needs no camera.
+const http = process.env.LIVE_HTTP === "1";
+const serve = http ? { host: "127.0.0.1", port: 5181, strictPort: true, proxy, headers }
+  : { host: true, port: 5180, strictPort: true, proxy, headers };
 
 /** The commit the app is built from, for every record it posts. */
 function git(args: string): string {
@@ -40,7 +46,7 @@ function git(args: string): string {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), basicSsl()],
+  plugins: [react(), tailwindcss(), ...(http ? [] : [basicSsl()])],
   // ONNX Runtime Web loads its WebAssembly from public/ort/ (env.wasm.wasmPaths),
   // so Vite mustn't pre-bundle it and move the files it expects beside it.
   optimizeDeps: { exclude: ["onnxruntime-web"] },
