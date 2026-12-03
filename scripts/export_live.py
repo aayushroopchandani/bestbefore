@@ -2,6 +2,8 @@
 
     python scripts/export_live.py float                       # the laptop, once
     python scripts/export_live.py int8 [--photos 200] [--out DIR] [--threads N]
+    python scripts/export_live.py fp16-split32                # S4, the laptop
+    python scripts/export_live.py u8 --variant fp32           # S4's O3, the laptop
     python scripts/export_live.py check [--variant fp32 ...]
 
 `float` (the laptop, with the live extra): last.pt checked against m2b.py
@@ -16,6 +18,14 @@ float32 file, calibrated on training photos only (live.calibration_photos),
 letterboxed tight, one at a time; the head's decoding never quantised.
 Their entries, the calibration list's hash and the time and memory taken
 go into --out's manifest.
+
+`fp16-split32` (S4): det-fp16-split32.onnx from the float32 file, float16
+but every Split kept float32 (JSEP's WebGPU Split takes float32 only).
+`u8` (S4's O3): det-<variant>-u8.onnx, the variant's file taking the
+canvas's RGBA bytes (uint8, channels last) and making the floats itself;
+its outputs checked equal to the variant's on random 1,280 px frames.
+Each checks its source against the manifest first, refuses to overwrite,
+and adds its entry.
 
 `check`: the files in $CHECKPOINT_DIR/m2c/ against the manifest, and the
 source weights against m2b.py: the job's first step, after the copy.
@@ -152,6 +162,90 @@ def make_int8(photos: int, out: Path, threads: int) -> None:
         "machine": f"{platform.system()} {platform.machine()}", "SLURM_JOB_ID": os.environ.get("SLURM_JOB_ID")})
 
 
+def _source(variant: str) -> Path:
+    """A source file in $CHECKPOINT_DIR/m2c/, checked against the manifest."""
+    from bestbefore import live
+
+    folder = live.models_dir()
+    if problems := live.check_files(folder, [variant]):
+        sys.exit("\n".join(problems))
+    return folder / live.FILES[variant]
+
+
+def _new(variant: str) -> Path:
+    from bestbefore import live
+
+    path = live.models_dir() / live.FILES[variant]
+    if path.exists():
+        sys.exit(f"{path} exists: it is made once (remove it to make it again)")
+    return path
+
+
+def make_split32() -> None:
+    """det-fp16-split32.onnx: float16 with every Split kept float32."""
+    import onnx
+
+    from bestbefore import live
+
+    fp32 = _source("fp32")
+    out = _new("fp16-split32")
+    model = onnx.load(str(fp32))
+    splits = live.split_nodes(model)
+    half = live.to_float16(model, splits)
+    problems = live.float16_problems(half, splits, model)
+    onnx.save(half, str(out))
+    problems += structure_problems(out, fp32)
+    if problems:
+        out.unlink()
+        sys.exit("\n".join(problems))
+    entry = live.file_entry(out)
+    live.update_manifest(live.models_dir(), {"fp16-split32": entry}, split32={
+        "how": "live.to_float16 with every Split in live.split_nodes kept float32", "splits": splits,
+        "casts_added_over_fp16": entry["ops"].get("Cast", 0) - live.read_manifest(live.models_dir())
+        ["files"]["fp16"]["ops"].get("Cast", 0)})
+    print(f"{out.name}: {entry['bytes'] / 1e6:.1f} MB, {entry['nodes']} nodes, {len(splits)} Splits kept float32, "
+          f"sha256 {entry['sha256'][:12]}…")
+
+
+def make_u8(variants: list[str], frames: int = 2) -> None:
+    """det-<variant>-u8.onnx for each variant: the canvas's RGBA bytes in.
+    Its outputs must equal the variant's, fed the app's floats, on random
+    frames at the model's size (ONNX Runtime on the CPU, 4 threads)."""
+    import numpy as np
+    import onnx
+    import onnxruntime
+
+    from bestbefore import live
+
+    for variant in variants:
+        source = _source(variant)
+        target = variant + live.U8
+        if target not in live.FILES:
+            sys.exit(f"{target} isn't a known file (live.FILES)")
+        out = _new(target)
+        onnx.save(live.uint8_input(onnx.load(str(source))), str(out))
+        problems = live.uint8_problems(out, source)
+        with live.ort_threads(4):
+            plain = onnxruntime.InferenceSession(str(source), providers=["CPUExecutionProvider"])
+            u8 = onnxruntime.InferenceSession(str(out), providers=["CPUExecutionProvider"])
+        rng = np.random.default_rng(0)
+        for i in range(frames):
+            rgba = rng.integers(0, 256, (1, live.IMGSZ, live.IMGSZ, 4), np.uint8)
+            floats = np.ascontiguousarray(rgba[..., :3].transpose(0, 3, 1, 2)).astype(np.float32) / np.float32(255)
+            if not np.array_equal(u8.run(None, {"images": rgba})[0], plain.run(None, {"images": floats})[0]):
+                problems.append(f"{out.name}: frame {i}'s outputs differ from {source.name}'s")
+        if problems:
+            out.unlink()
+            sys.exit("\n".join(problems))
+        entry = live.file_entry(out)
+        live.update_manifest(live.models_dir(), {target: entry}, **{f"u8_{variant}": {
+            "how": "live.uint8_input: Slice, Cast, Div 255, Transpose before the graph",
+            "source": variant, "equal_on_random_frames": frames, "frame": [live.IMGSZ, live.IMGSZ],
+            "peak_rss_gb": peak_rss_gb()}})
+        print(f"{out.name}: {entry['bytes'] / 1e6:.1f} MB, {entry['nodes']} nodes, outputs equal to {source.name}'s "
+              f"on {frames} random frames, sha256 {entry['sha256'][:12]}…")
+
+
 def check(variants: list[str]) -> None:
     from bestbefore import live, m2b
 
@@ -172,6 +266,10 @@ def main() -> None:
     q.add_argument("--photos", type=int, default=sum(live.CALIBRATION.values()))
     q.add_argument("--out", type=Path, default=None, help="default: $CHECKPOINT_DIR/m2c")
     q.add_argument("--threads", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", "4")))
+    sub.add_parser("fp16-split32")
+    u = sub.add_parser("u8")
+    u.add_argument("--variant", action="append", required=True,
+                   choices=[v for v in live.FILES if v + live.U8 in live.FILES])
     c = sub.add_parser("check")
     c.add_argument("--variant", action="append", choices=list(live.FILES))
     args = p.parse_args()
@@ -179,6 +277,10 @@ def main() -> None:
         make_float()
     elif args.cmd == "int8":
         make_int8(args.photos, args.out or live.models_dir(), args.threads)
+    elif args.cmd == "fp16-split32":
+        make_split32()
+    elif args.cmd == "u8":
+        make_u8(args.variant)
     else:
         check(args.variant or list(live.FLOAT_FILES))
 
