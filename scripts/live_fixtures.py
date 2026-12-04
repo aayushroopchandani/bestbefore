@@ -3,7 +3,7 @@
 
     python scripts/live_fixtures.py [--out web/src/detector/__fixtures__]
 
-Writes two JSON files of numbers only (no photo):
+Writes three JSON files of numbers only (no photo):
 
 letterbox.json  for each frame size, tight and square: LetterBox's resized
                 size, its four pads and the input's shape (get_params, the
@@ -17,6 +17,9 @@ nms.json        non_max_suppression on made-up model outputs [1, 4 + 4, N]
                 with every score over conf, so the 30,000-box cut acts. That
                 one is made by a formula the TypeScript repeats (`hashed`),
                 not stored.
+letterbox_pixels.json  (S4, O5) LetterBox's pixels on frames of made-up
+                bytes, with OpenCV's bit-exact INTER_LINEAR_EXACT and the
+                predictor's INTER_LINEAR, for the shader's twin on the CPU.
 
 The functions are the ones predict() runs (Ultralytics 8.4.177): LetterBox
 with Ultralytics' padding of 114, non_max_suppression with torchvision's
@@ -78,6 +81,51 @@ def letterbox_cases():
                           "left": int(p["left"]), "right": int(p["right"]),
                           "input": [iw, ih], "ratio": float(p["ratio"][0]),
                           "model_boxes": model_boxes, "frame_boxes": mapped.tolist()})
+    return cases
+
+
+# O5 (S4): the letterbox's pixels, for the shader's twin on the CPU
+# (gpuLetterbox.ts). Frames of made-up bytes (`frame_pixels`) through
+# LetterBox itself: with OpenCV's bit-exact bilinear, INTER_LINEAR_EXACT,
+# which the twin must equal byte for byte, and with the predictor's
+# INTER_LINEAR, which OpenCV 5 rounds its own way. Small frames are stored
+# whole; a camera frame at the model's size (1,080 x 1,920 to a 1,280
+# square, 4.9 MB) as its SHA-256.
+PIXEL_FRAMES = [((7, 4), 9), ((12, 20), 9), ((5, 3), 11), ((1, 1), 4), ((16, 9), 8), ((18, 32), 16),
+                ((32, 18), 16), ((40, 25), 32)]
+PIXEL_CAMERA = ((1080, 1920), IMGSZ)
+
+
+def frame_pixels(w: int, h: int):
+    """A w x h RGB frame of made-up bytes: value i is the top byte of Knuth's
+    multiplicative hash of i, which JavaScript's Math.imul gives exactly."""
+    import numpy as np
+
+    i = np.arange(w * h * 3, dtype=np.uint64)
+    return ((i * np.uint64(2654435761) % np.uint64(2 ** 32)) >> np.uint64(24)).astype(np.uint8).reshape(h, w, 3)
+
+
+def letterbox_pixel_cases():
+    import hashlib
+
+    import cv2
+    import numpy as np
+    from ultralytics.data.augment import LetterBox
+
+    cases = []
+    for (w, h), imgsz in [*PIXEL_FRAMES, PIXEL_CAMERA]:
+        img = frame_pixels(w, h)
+        exact = LetterBox((imgsz, imgsz), auto=False, stride=STRIDE, interpolation=cv2.INTER_LINEAR_EXACT)(image=img)
+        linear = LetterBox((imgsz, imgsz), auto=False, stride=STRIDE)(image=img)
+        diff = np.abs(exact.astype(int) - linear.astype(int))
+        case = {"frame": [w, h], "imgsz": imgsz, "input": [int(exact.shape[1]), int(exact.shape[0])],
+                "linear_max_diff": int(diff.max()), "linear_differing": round(float(np.mean(diff > 0)), 6)}
+        if (w, h) == PIXEL_CAMERA[0]:
+            case["exact_sha256"] = hashlib.sha256(exact.tobytes()).hexdigest()
+        else:
+            case["exact"] = exact.reshape(-1).tolist()
+            case["linear"] = linear.reshape(-1).tolist()
+        cases.append(case)
     return cases
 
 
@@ -182,6 +230,15 @@ def main() -> None:
     (args.out / "nms.json").write_text(json.dumps({**made, "cases": cases}, separators=(",", ":")) + "\n")
     for c in cases:
         print(f"{c['name']:20} {c['anchors']:6} anchors, conf {c['conf']}: {len(c['kept'])} kept")
+    import cv2
+
+    pixels = letterbox_pixel_cases()
+    (args.out / "letterbox_pixels.json").write_text(json.dumps(
+        {**made, "opencv": cv2.__version__, "frame": "frame_pixels: value i is (i * 2654435761 mod 2^32) >> 24",
+         "cases": pixels}, separators=(",", ":")) + "\n")
+    for c in pixels:
+        print(f"{c['frame'][0]:5} x {c['frame'][1]:5} to {c['imgsz']:4}: INTER_LINEAR differs from the exact by at most "
+              f"{c['linear_max_diff']} on {c['linear_differing']:.1%} of values")
     print(args.out)
 
 
