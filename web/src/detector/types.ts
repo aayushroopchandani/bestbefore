@@ -5,6 +5,24 @@
 
 export type Backend = "webgpu" | "wasm";
 
+/** ONNX Runtime Web's runtime for WebGPU (S4): its default build, JSEP
+ *  (WebGPU and WebAssembly in one, its WebGPU kernels written in
+ *  JavaScript), or its native WebGPU build (`onnxruntime-web/webgpu`, the
+ *  C++ kernels compiled to WebAssembly). WebAssembly always runs on JSEP's. */
+export type Runtime = "jsep" | "native";
+
+/** The native runtime's storage buffer cache (storageBufferCacheMode):
+ *  bucket (its default) keeps released buffers in size buckets, simple
+ *  reuses only exact sizes, disabled destroys each when done, lazyRelease
+ *  at the end of each run. JSEP's cache has no such option. */
+export type BufferCache = "bucket" | "simple" | "disabled" | "lazyRelease";
+
+/** The letterbox's canvas: kept on the CPU (willReadFrequently, S2 and S3)
+ *  or on the GPU (S4), where a camera frame already is; or no canvas, a
+ *  compute shader writing the model's input buffer on the GPU (O5,
+ *  gpuLetterbox.ts). */
+export type CanvasKind = "cpu" | "gpu" | "shader";
+
 export interface DetectorConfig {
   modelUrl: string; // fetched by the worker
   headers?: Record<string, string>; // sent with it (the API's key)
@@ -16,6 +34,10 @@ export interface DetectorConfig {
   threads?: number; // WebAssembly threads; 0 or none: ONNX Runtime's default
   warmups?: number; // runs on a grey input before the first detection (default 1)
   logPlacement?: boolean; // ONNX Runtime's verbose log while the session is built
+  runtime?: Runtime; // WebGPU's runtime (default jsep)
+  bufferCache?: BufferCache; // the native runtime's storage buffer cache; none: its default
+  graphCapture?: boolean; // WebGPU (O4): input and output in GPU buffers, the run recorded once and replayed
+  canvas?: CanvasKind; // the letterbox's canvas (default cpu)
 }
 
 /** What the worker found while starting: for every record. */
@@ -33,6 +55,11 @@ export interface DetectorInfo {
   gpu: GpuInfo | null; // WebGPU's adapter, when the backend is WebGPU
   placement: string[]; // ONNX Runtime's log lines naming where nodes run
   logLines: number; // how many log lines the build printed in all
+  runtime: Runtime; // what ran, as the config asked (S4)
+  bufferCache: BufferCache | null;
+  graphCapture: boolean;
+  canvas: CanvasKind;
+  inputType: "float32" | "uint8"; // the model file's input: floats, or the canvas's RGBA bytes (O3)
 }
 
 export interface GpuInfo {
@@ -56,9 +83,9 @@ export interface FrameBox {
 
 /** Milliseconds a detection spent in each stage, in the worker. */
 export interface StageMs {
-  letterbox: number; // drawing the frame into the input canvas, reading its pixels back
-  tensor: number; // bytes to floats, channels first
-  run: number; // ONNX Runtime: upload, the model, the output read back
+  letterbox: number; // drawing the frame into the input canvas, reading its pixels back (O5: queuing the shader)
+  tensor: number; // bytes to floats, channels first (O5: none, the shader writes the floats)
+  run: number; // ONNX Runtime: upload, the model, the output read back (O5: the shader's GPU time too)
   post: number; // best class, threshold, NMS, boxes back to the frame
   total: number;
 }
