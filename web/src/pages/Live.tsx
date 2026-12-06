@@ -9,12 +9,17 @@
  * five packs about 5 s each) or a soak (5 minutes on one pack, the phone
  * propped up), then posts a live record. `rec=scan` or `rec=soak` in the
  * link picks one.
+ *
+ * S4's detector options come from the link too: `variant=`, `runtime=native`,
+ * `cache=<mode>`, `capture=1`, `canvas=gpu` or `canvas=shader` (as the
+ * benches' flags).
  */
 import { useEffect, useRef, useState } from "react";
 import type { ApiConfig } from "../api";
 import { hashParams, keyHeaders } from "../api";
 import { Detector, backendName } from "../detector/client";
-import type { Backend } from "../detector/types";
+import { canvasParam } from "./benchQueue";
+import type { Backend, BufferCache, CanvasKind, Runtime } from "../detector/types";
 import { LiveBoxes } from "../live/LiveBoxes";
 import { LiveRecorder } from "../live/liveRecord";
 import { ALIKE_IOU, MIN_GAP_MS, REST_AFTER, REST_GAP_MS } from "../live/scheduler";
@@ -37,7 +42,20 @@ type Kind = keyof typeof KINDS;
 export function Live({ config }: { config: ApiConfig }) {
   const hasGpu = "gpu" in navigator;
   const [backend, setBackend] = useState<Backend>(hashParams().get("backend") === "wasm" || !hasGpu ? "wasm" : "webgpu");
-  const [variant, setVariant] = useState("fp32");
+  const [variant, setVariant] = useState(() => {
+    const v = hashParams().get("variant");
+    return v && v in config.models ? v : "fp32";
+  });
+  // S4's options, fixed for the page's life: read once from the link.
+  const [gpuOptions] = useState(() => {
+    const p = hashParams();
+    return {
+      runtime: (p.get("runtime") === "native" ? "native" : "jsep") as Runtime,
+      bufferCache: (p.get("cache") || undefined) as BufferCache | undefined,
+      graphCapture: p.get("capture") === "1",
+      canvas: canvasParam(p.get("canvas")) as CanvasKind,
+    };
+  });
   const [on, setOn] = useState(false);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const camera = useCamera(on, deviceId);
@@ -77,9 +95,12 @@ export function Live({ config }: { config: ApiConfig }) {
     let made: Detector | null = null;
     let cancelled = false;
     setStatus("loading the model…");
+    // WebAssembly keeps the canvas asked for, but O5's shader is WebGPU's: its canvas on the CPU then.
+    const gpu = backend === "webgpu" ? gpuOptions
+      : { canvas: gpuOptions.canvas === "shader" ? "cpu" as const : gpuOptions.canvas };
     Detector.start({
       modelUrl: config.models[variant].url, headers: keyHeaders(), backend, wasmPaths: "/ort/",
-      inputWidth: SQUARE, inputHeight: SQUARE, warmups: 2,
+      inputWidth: SQUARE, inputHeight: SQUARE, warmups: gpuOptions.graphCapture ? 3 : 2, ...gpu,
     }).then((d) => {
       if (cancelled) d.close();
       else {
@@ -96,7 +117,7 @@ export function Live({ config }: { config: ApiConfig }) {
       made?.close();
       setDetector(null);
     };
-  }, [on, backend, variant, config]);
+  }, [on, backend, variant, config, gpuOptions]);
 
   const record = async () => {
     if (!detector) return;
@@ -158,7 +179,7 @@ export function Live({ config }: { config: ApiConfig }) {
           <option value="wasm">WebAssembly</option>
         </select>
         <select className="rounded bg-slate-800 px-2 py-1.5" value={variant} disabled={busy} onChange={(e) => setVariant(e.target.value)}>
-          {["fp32", "fp16", "fp16-head32"].filter((v) => v in config.models).map((v) => <option key={v}>{v}</option>)}
+          {Object.keys(config.models).map((v) => <option key={v}>{v}</option>)}
         </select>
         {camera.devices.length > 1 && (
           <select className="max-w-48 rounded bg-slate-800 px-2 py-1.5" value={deviceId ?? ""} disabled={busy} onChange={(e) => setDeviceId(e.target.value || null)}>
@@ -196,7 +217,7 @@ export function Live({ config }: { config: ApiConfig }) {
       </div>
 
       <p className="font-mono text-xs text-slate-300">
-        {backendName(backend)} · {variant} · {SQUARE}×{SQUARE}
+        {backendName(backend)}{info ? ` (${info.backend === "webgpu" ? info.runtime : "jsep"}${info.graphCapture ? ", capture" : ""}${info.bufferCache ? `, cache ${info.bufferCache}` : ""}, ${info.canvas === "shader" ? "shader letterbox" : `${info.canvas} canvas`})` : ""} · {variant} · {SQUARE}×{SQUARE}
         {last ? ` · ${last.ms.total.toFixed(0)} ms a detection (model ${last.ms.run.toFixed(0)}) · ${view.rate.toFixed(1)}/s` : ""}
         {` · ${motion}`}
         {view.gateMs !== null ? ` · gate ${view.gateMs.toFixed(2)} ms` : ""}
