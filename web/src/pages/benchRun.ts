@@ -13,25 +13,21 @@
  * speed   5 warm-ups, then every photo at M2b's threshold, as live; each
  *         stage timed. Speed doesn't depend on what's in the picture, so
  *         photos stand in for frames and every configuration sees the same.
+ *
+ * S4: the detector's runtime, buffer cache, graph capture and canvas come
+ * from the options (benchQueue.ts), and `frames: "camera"` feeds each photo
+ * as a camera-like frame on the GPU (CameraFrames), as Live's frames are.
  */
 import type { ApiConfig } from "../api";
 import { apiFetch, apiJson, keyHeaders } from "../api";
 import { Detector } from "../detector/client";
-import type { Backend, DetectorInfo, StageMs } from "../detector/types";
+import type { DetectorInfo, StageMs } from "../detector/types";
 import { APP, deviceInfo, postRecord } from "../records";
+import type { BenchOptions } from "./benchQueue";
+import { CAMERA_FRAME, configName, frameRect } from "./benchQueue";
 
 export const PARITY_CONF = 0.001; // every box kept, as M2b's scoring and the job kept them
 const SQUARE = 1280;
-
-export interface BenchOptions {
-  kind: "parity" | "speed";
-  set: string;
-  variant: string;
-  backend: Backend;
-  threads: number; // WebAssembly threads, 0: ONNX Runtime's default
-  limit: number; // the set's first N photos, 0: all
-  pixelChecks: number; // parity: the first N photos' inputs checked against Ultralytics'
-}
 
 export interface PixelCheck {
   max: number; // the largest difference of one value (0 to 255)
@@ -52,7 +48,8 @@ export interface BenchSummary {
 
 interface PhotoRecord {
   index: number;
-  size: [number, number];
+  size: [number, number]; // the frame fed: the photo, or the camera-like frame it was fitted into
+  photo_size?: [number, number]; // the photo's own, with camera-like frames
   input: number[];
   ms: StageMs;
   boxes: number[][]; // [class, x1, y1, x2, y2, conf]: xyxy 0 to 1 of the photo, as the job's records
@@ -72,9 +69,12 @@ export async function runBench(o: BenchOptions, config: ApiConfig,
   const conf = o.kind === "parity" ? PARITY_CONF : config.threshold;
   const detector = await Detector.start({
     modelUrl: model.url, headers: keyHeaders(), backend: o.backend, wasmPaths: "/ort/",
-    inputWidth: SQUARE, inputHeight: SQUARE, threads: o.threads, warmups: o.kind === "speed" ? 5 : 1,
-    logPlacement: true,
+    inputWidth: SQUARE, inputHeight: SQUARE, threads: o.threads,
+    // graph capture: a regular run, the one that records, then a replay, before any timed run
+    warmups: o.kind === "speed" ? 5 : o.graphCapture ? 3 : 1, logPlacement: true,
+    runtime: o.runtime, bufferCache: o.bufferCache, graphCapture: o.graphCapture, canvas: o.canvas,
   });
+  const camera = o.frames === "camera" ? new CameraFrames() : null;
   const records: PhotoRecord[] = [];
   try {
     for (const [n, p] of photos.entries()) {
@@ -82,16 +82,20 @@ export async function runBench(o: BenchOptions, config: ApiConfig,
       // is then the bench's progress, the one trace left if the tab crashes.
       const response = await apiFetch(`/api/bench/${o.set}/${p.index}`, { cache: "no-store" });
       const decodedSha = response.headers.get("X-Decoded-Sha256");
-      const frame = await createImageBitmap(await response.blob(),
+      const photo = await createImageBitmap(await response.blob(),
         { colorSpaceConversion: "none", premultiplyAlpha: "none", imageOrientation: "from-image" });
       const parity = o.kind === "parity";
-      const decodedEqual = parity && decodedSha ? (await rgbSha256(frame)) === decodedSha : undefined;
-      const check = parity && n < o.pixelChecks;
+      const decodedEqual = parity && decodedSha ? (await rgbSha256(photo)) === decodedSha : undefined;
+      // The pixel check compares with Ultralytics' letterbox of the photo itself, not of a camera-like frame.
+      const check = parity && !camera && n < o.pixelChecks;
       const reference = check ? new Uint8Array(await (await apiFetch(`/api/bench/${o.set}/${p.index}/input`)).arrayBuffer()) : null;
+      const photoSize: [number, number] = [photo.width, photo.height];
+      const frame = camera ? await camera.frame(photo) : photo;
       const [w, h] = [frame.width, frame.height];
       const r = await detector.detect(frame, conf, check);
       records.push({
-        index: p.index, size: [w, h], input: [1, 3, r.inputHeight, r.inputWidth], ms: r.ms,
+        index: p.index, size: [w, h], ...(camera ? { photo_size: photoSize } : {}),
+        input: [1, 3, r.inputHeight, r.inputWidth], ms: r.ms,
         boxes: r.boxes.map((b) => [b.cls, r5(b.x1 / w), r5(b.y1 / h), r5(b.x2 / w), r5(b.y2 / h), r5(b.conf)]),
         ...(decodedEqual !== undefined ? { decoded_equal: decodedEqual } : {}),
         ...(reference && r.input ? { pixel_check: compareInput(r.input, reference) } : {}),
@@ -107,7 +111,8 @@ export async function runBench(o: BenchOptions, config: ApiConfig,
   const decoded = records.filter((p) => p.decoded_equal !== undefined);
   const body = {
     set: o.set, variant: o.variant, backend: o.backend, bench: o.kind, conf, threshold: config.threshold,
-    options: o, rest_seconds: restSeconds, input: [1, 3, SQUARE, SQUARE], tight: false, started, ended: new Date().toISOString(),
+    options: o, config_name: configName(o), frames: o.frames, ...(camera ? { camera_frame: CAMERA_FRAME } : {}),
+    rest_seconds: restSeconds, input: [1, 3, SQUARE, SQUARE], tight: false, started, ended: new Date().toISOString(),
     device, detector: detector.info, runtime: { "onnxruntime-web": detector.info.ortVersion },
     model: { variant: o.variant, sha256: model.sha256, bytes: model.bytes }, app: APP,
     median_ms: medianMs, photos: records,
@@ -119,6 +124,34 @@ export async function runBench(o: BenchOptions, config: ApiConfig,
     decodedEqual: decoded.length ? decoded.filter((p) => p.decoded_equal).length : null,
     pixelChecks: records.flatMap((p) => (p.pixel_check ? [p.pixel_check] : [])),
   };
+}
+
+/**
+ * Camera-like frames (S4): each photo fitted into an upright camera-sized
+ * frame (frameRect, grey 114 around it) on a canvas on the GPU, then made a
+ * bitmap by createImageBitmap, as Live makes one from the video. Like a
+ * camera frame the bitmap sits on the GPU, so a canvas on the CPU must
+ * bring all of it back first, which a decoded photo spares it (S3: 67 ms
+ * against S2's 19 to 39).
+ */
+class CameraFrames {
+  private readonly ctx: OffscreenCanvasRenderingContext2D;
+
+  constructor() {
+    const ctx = new OffscreenCanvas(CAMERA_FRAME[0], CAMERA_FRAME[1]).getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("no 2D context for the camera-like frames");
+    this.ctx = ctx;
+  }
+
+  async frame(photo: ImageBitmap): Promise<ImageBitmap> {
+    const [fw, fh] = CAMERA_FRAME;
+    const r = frameRect(photo.width, photo.height, fw, fh);
+    this.ctx.fillStyle = "rgb(114, 114, 114)";
+    this.ctx.fillRect(0, 0, fw, fh);
+    this.ctx.drawImage(photo, r.x, r.y, r.width, r.height);
+    photo.close();
+    return createImageBitmap(this.ctx.canvas);
+  }
 }
 
 function median(xs: number[]): number {
