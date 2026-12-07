@@ -1454,6 +1454,287 @@ and 20 pytest, the second 175 and 20, none skipped, each built.
 `feat: m2c webgpu graph capture`, O5's only if tried,
 `docs: m2c plan, S4's ladder`
 
+**Record (2026-11-27 to 29, the laptop and two phones; in progress: the
+iPhone's fixes, O5 and the defaults to come).**
+Home days. The state was checked first: `main` clean at `c98a239`, the
+same as `origin/main` after a fetch; `npm ci` clean and the 175 Vitest
+tests passing; `export_live.py check` found M2b's weights and the three
+float files as the manifest says; ports 5180 and 8765 free; the Wi-Fi
+address `.194`. The phones' API ran without `--with-store`, so no store
+photo reached a phone; v1-val went only to the laptop's own browser, from
+an API started with it.
+
+Departures:
+
+- **Camera-like frames in the speed benches** (`camera` in a queue entry,
+  or `frames=camera` for all). S2's benches fed decoded photos, whose
+  letterbox took 19 to 37 ms on the phone; S3's camera frames, which sit on
+  the GPU, took 67. Each photo is fitted whole and centred into an upright
+  1,080 × 1,920 frame drawn on a GPU canvas, and handed over as a bitmap,
+  as a camera frame is: the first rested bench's letterbox took 68.3 ms.
+  Parity benches still feed decoded photos, so S2's check reads as before.
+- **Decision 18** (the owner's choice, 2026-11-27): the GPU canvas is
+  judged by S2's check, not R4's equal boxes; R4's speed half stands.
+- **The native runtime is judged by R4**, as a step like any other: S4
+  names it as a fix for S2's two problems, but no rule for it. At float32
+  its boxes equal JSEP's, so its speed decides.
+- **The rules are read on pairs from one sitting**, named on the command
+  line (`speed_live.py --rule`, each reading kept in the run folder's
+  `rules-s4.json`), because one setup moved up to 8.3% between nights
+  (below). `score_live.py`'s own R2 pairs a float16 record with the
+  device's last float32 one, here the GPU canvas's, so R2's accuracy half
+  was read on like pairs too (the same result).
+- **The laptop's whole-set benches ran in the desktop app's browser
+  pane**, over plain HTTP on 127.0.0.1:5181 (`LIVE_HTTP=1`, never on the
+  Wi-Fi): the pane refuses the self-signed certificate, and a localhost
+  page is a secure context without TLS, so cross-origin isolation and
+  WebGPU work there. The first ten five-photo benches ran in the owner's
+  Chrome on the laptop.
+- **Each record holds the battery** (added 2026-11-29: its level and
+  whether it charges, read as each bench starts, after its rest), so a
+  record shows Decision 13's "unplugged" itself. WebKit has no such API,
+  so an iPhone's records hold none.
+- **O3 isn't benched** (the owner's choice, 2026-11-29). The ladder
+  benches each step and applies R4 in order, but O3's bound (below) puts it
+  under R4's 10% before any bench: the stage it removes is 14.8 ms of
+  239.2, 7.1% at most. So R4 can't keep it. Its file
+  (`det-fp32-u8.onnx`) and its test stay.
+- **O5 copies the frame into a texture on the GPU**
+  (`copyExternalImageToTexture`), not `importExternalTexture` as the
+  ladder says: the worker gets every frame as an ImageBitmap, which
+  `importExternalTexture` doesn't take (only a video element or a
+  VideoFrame). The copy stays on the GPU, so O5's point holds: no copy to
+  the CPU and back.
+- **O5's resize is OpenCV's bit-exact bilinear** (`INTER_LINEAR_EXACT`), in
+  integers, and it is tested against Ultralytics' own `LetterBox` in that
+  mode (its `interpolation` argument). The predictor's `INTER_LINEAR` is
+  OpenCV 5.0's own rounding: OpenCV 4's fixed-point formula, a float
+  bilinear and the exact mode all differ from it by 1 to 2 grey levels on
+  random frames (a check in Python, 2026-11-29), so no shader can be
+  tested against it byte for byte.
+- **O5 is judged like the GPU canvas**: by Decision 18's reasoning (a step
+  that changes the resize is S2's check's to judge), with R4's 10% speed
+  half as written.
+
+Built:
+
+- `live.py`: `split_nodes` and the fp16-split32 file (`to_float16`
+  keeping all ten Splits float32); `uint8_input` (O3: Slice, Cast, Div by
+  255, Transpose; a division, not a multiply by 1/255, which differs on
+  126 of the 256 bytes) and `uint8_problems`; the rules `detection_ms`,
+  `boxes_equal`, `r4`, `r2_speed` and `r3`, with `R2_FASTER`,
+  `R3_WITHIN`, `R4_CUT` and `R4_IOU`. `export_live.py fp16-split32` and
+  `u8` made `det-fp16-split32.onnx` (5,619,277 bytes) and
+  `det-fp32-u8.onnx` (10,802,836), each in the manifest.
+- The app: `options.ts` builds each configuration's session options (the
+  runtime, its buffer cache, graph capture, and the output's dims, which
+  capture needs before the first run: 1 × 8 × 33,600 at 1,280 square);
+  `session.ts` loads JSEP (`onnxruntime-web`) or the native runtime
+  (`onnxruntime-web/webgpu`, its asyncify WebAssembly copied beside JSEP's)
+  and, with capture, makes the GPU buffers once and writes the input into
+  its buffer each run; the worker letterboxes on a CPU or a GPU canvas and
+  hands O3's files the canvas's bytes as they are. The bench queue takes
+  S4's flags (`native`, `cache-<mode>`, `capture`, `gpu-canvas`,
+  `camera`) and refuses an unknown one, the page's title names the
+  configuration, and Live takes the same options from its link
+  (`runtime=`, `cache=`, `capture=1`, `canvas=gpu`).
+- `scripts/speed_live.py`: a speed record's stages, its battery and what
+  ran, as a table; R2's speed half, R3 or R4 on two records.
+- O5, `gpuLetterbox.ts`: `resizeTaps` (OpenCV's taps for one axis, worked
+  out in double precision: each pixel's two source pixels, weighed in
+  256ths), `axisTaps` (one axis of the input, padding around them),
+  `letterboxBytes` (the shader's twin on the CPU), `BYTE_TO_FLOAT` (a
+  table, since WGSL's division needn't round as JavaScript's does), the
+  WGSL shader (one invocation an input pixel, integer sums, its three
+  floats to the three planes), `GpuLetterbox` (the pipeline on ONNX
+  Runtime's own device, so the model's run, queued after it, reads what it
+  wrote; the frame copied into an rgba8unorm texture; the taps uploaded
+  again only when the frame's size changes) and `readInputRgba` (the
+  pixel check's read-back). `session.ts` gives O5 its own runner: one input
+  buffer on the GPU (`Tensor.fromGpuBuffer`), the output by ONNX
+  Runtime's read-back. The queue's `shader` flag and Live's
+  `canvas=shader`. `live_fixtures.py` writes `letterbox_pixels.json`:
+  `LetterBox` in both modes on 8 small frames of made-up bytes, and on a
+  1,080 × 1,920 frame as the SHA-256 of its 1,280 square.
+- **Tests**: Vitest 224, S4's 49 (the session options 15, the queue and
+  the frames 12, the battery 3, O5's letterbox 19), each written before
+  its code but `outputDims`'s, added just after it and before the first
+  run; pytest 9 new (the float16 file and O3's input 4, the rules 5),
+  written first.
+
+What was found, the laptop (5 photos a configuration in the owner's Chrome
+158, then whole sets in the pane's Chromium 156; the laptop's times are
+too noisy to use, and none is used):
+
+- **Placement** (ONNX Runtime's log): graph capture, JSEP or native, all
+  on the GPU; the native runtime at float32, 183 nodes, all on the GPU;
+  **fp16-split32 under JSEP, 326, all on the GPU** (S2's ten Splits on
+  the CPU are gone); native float16, 218, all on the GPU; O3's file under
+  JSEP 261 on the GPU and 2 (its Slice and Cast) on the CPU, under native
+  185 and 1 (its Slice). JSEP's WebGPU Cast and Slice take no uint8;
+  native's Cast does.
+- **Boxes against plain float32** (5 photos): O3 and O4 identical, the
+  native runtime identical, float16 its usual small changes, the GPU
+  canvas 2 of 20 boxes at 0.1641 changed. It resizes differently: its
+  input was within 1 to 2 grey levels of Ultralytics' `LetterBox`, the
+  CPU canvas's 15 to 20 (Decision 18).
+- **v1-val** (34 photos, 63 dates; the reference finds 60): float32 59
+  (AP 0.9589), fp16-split32 60 (0.9589), native float32 59, native
+  float16 60 (0.9588), **the GPU canvas 60 (0.9600), its 189 boxes paired
+  one to one with the reference's**. R2's accuracy half passes for both
+  float16 files (fp16-split32 against float32: 60 against 59 dates, AP
+  0.00007 over). real-val: the GPU canvas and O3's file under native, AP
+  0.9949, 187 of 187.
+- **O5 passes S2's check** (fp16-split32, 2026-11-29): v1-val 60 of 63
+  dates (the reference's 60), expiries 29 of 29, AP 0.9589 (the
+  reference's 0.9601); real-val 187 of 187, AP 0.9949. Its input was
+  within 1 grey level of Ultralytics' on v1-val's 5 checked photos and 2
+  on real-val's, and **on all 10 its pixel check's numbers equal those of
+  `LetterBox` in exact mode against `INTER_LINEAR`, to 12 places: the GPU
+  computes the exact bilinear exactly.** OpenCV 5's `INTER_LINEAR`
+  differs from its exact mode by at most 1 grey level on the fixtures'
+  frames (6 to 36% of values; 35% at a camera frame's size) and by 2 on
+  some photo sizes (3 of real-val's 5). A detection took 61 ms, the shader
+  queued in 0.5 ms and its GPU time inside the model's run.
+
+What was found, the Android phone (the OnePlus 13, CPH2691 by its client
+hints; Android 17.0.0; Chrome 158.0.8127.42; Qualcomm Adreno 7xx with
+shader-f16; ONNX Runtime Web 1.31.1):
+
+- **Parity on real-val** (2026-11-28; the reference AP 0.9949, 187
+  dates): float32, fp16-split32, native float32, native float16 and the
+  GPU canvas all **AP 0.9949, 187 of 187**, 464 to 468 boxes paired with
+  the reference's at IoU 0.9. The largest confidence move was 0.140 to
+  0.145, **the GPU canvas's 0.048, its input within 2 grey levels of the
+  reference's (the CPU canvas's 20)**. The native runtime's boxes equal
+  JSEP's (IoU ≥ 0.9997). R2's accuracy half passes for fp16-split32 (AP
+  unchanged, 187 of 187).
+- **The rested speed benches** (camera-like frames, the 165 photos, 5
+  warm-ups, 5 minutes' rest before each; the owner asked to unplug the
+  phone and close other apps, and the battery is recorded from 05:19 on
+  2026-11-29; median ms a detection and of each stage):
+
+  | Bench | Started | Total | Letterbox | Tensor | Model | Post |
+  |---|---|---|---|---|---|---|
+  | JSEP float32 | 11-28 19:37 | 267.7 | 68.3 | 15.7 | 176.3 | 4.3 |
+  | native float32 | 11-28 19:46 | 285.0 | 65.0 | 12.1 | 199.5 | 3.1 |
+  | native float16 | 11-28 20:15 | 231.5 | 58.9 | 12.9 | 152.7 | 1.9 |
+  | JSEP float32 | 11-29 04:41 | 274.2 | 77.8 | 15.1 | 175.6 | 4.7 |
+  | JSEP fp16-split32 | 11-29 04:47 | 239.2 | 72.2 | 14.8 | 142.2 | 5.6 |
+  | native float16 | 11-29 04:54 | 250.8 | 78.5 | 12.5 | 152.5 | 2.4 |
+  | JSEP float32, GPU canvas | 11-29 05:00 | 249.6 | 36.9 | 30.6 | 170.7 | 4.9 |
+  | JSEP fp16-split32 | 11-29 05:19 | 239.7 | 74.8 | 13.3 | 141.0 | 3.7 |
+  | the same, graph capture (O4) | 11-29 05:25 | 239.6 | 75.7 | 17.9 | 139.8 | 4.8 |
+  | JSEP fp16-split32 again | 11-29 05:32 | 229.3 | 68.4 | 13.0 | 141.7 | 2.9 |
+  | WebAssembly float32, 4 threads | 11-29 05:38 | 709.8 | 58.0 | 11.7 | 636.5 | 0.4 |
+  | WebAssembly float32, 1 thread (W1) | 11-29 05:46 | 2,433.2 | 63.6 | 11.7 | 2,358.1 | 0.4 |
+  | WebAssembly int8, 4 threads | 11-29 05:58 | 801.8 | 60.6 | 11.8 | 726.6 | 0.4 |
+
+  From 05:19 the battery went from 66% to 63%, unplugged throughout.
+  Each bench's thirds were flat but the repeat's, whose last third ran
+  217 ms (its letterbox 62), and WebAssembly float32's, whose first ran
+  646 and the rest 716.
+
+- **R2's speed half passes: float16 on WebGPU** is fp16-split32, 12.8%
+  faster than float32 (274.2 to 239.2 ms, 2026-11-29), its accuracy half
+  passed on both sets. The model's run alone went from 175.6 to 142.2 ms.
+  Native float16 was 18.8% faster than native float32 (a side reading,
+  2026-11-28).
+- **R4 keeps JSEP.** The native runtime ran 6.5% slower at float32
+  (267.7 to 285.0, 2026-11-28, its boxes equal: 455 pairs, IoU ≥
+  0.99995) and 4.8% slower at float16 (239.2 to 250.8 against
+  fp16-split32, 2026-11-29). The model's run is where it lost (199.5
+  against 176.3 ms; 152.5 against 142.2). At float16 the two files differ
+  (Splits in float32 or float16), so R4's box half compared files, not
+  runtimes: 447 pairs and 10 left on each side.
+- **R4 doesn't keep the GPU canvas: 9.0% faster, under 10%** (274.2 to
+  249.6, 2026-11-29). The letterbox took 40.9 ms less, but the tensor
+  stage 15.5 more: the loop reading the GPU canvas's bytes ran at half
+  the speed (why wasn't looked into). Its boxes passed S2's check
+  (Decision 18), so speed alone failed it.
+- **R4 doesn't keep graph capture (O4): 0.01% faster** (239.7 to 239.6,
+  2026-11-29), its boxes identical (457 pairs, IoU 1). The model's run
+  took 139.8 ms against 141.0: on this phone, sending JSEP's 326 kernels
+  one by one from JavaScript costs next to nothing.
+- **R3 picks WebGPU**, 239.7 ms against WebAssembly's 709.8 (float32, 4
+  threads, ONNX Runtime's default here), 2.96 times faster. **W1 keeps the
+  default threads**: 1 thread took 2,433.2 ms, 3.43 times as long, its
+  boxes identical. int8 on WebAssembly, a side reading (it failed R2's
+  accuracy half in S1), was 13.0% slower than float32 (801.8 ms).
+  WebAssembly float32 ran faster than in S2 (709.8 against 868 ms).
+- **One setup moves up to 4% within a sitting and 8% between nights.**
+  fp16-split32 ran 239.2 ms at 04:47, 239.7 at 05:19 and 229.3 at 05:32
+  (4.3% under the second, its boxes identical); JSEP float32 267.7 then
+  274.2 on the next night (2.4%), native float16 231.5 then 250.8 (8.3%).
+  The model's run held (142.2, 141.0, 141.7; 176.3 and 175.6; 152.7 and
+  152.5) while the letterbox moved (72.2, 74.8, 68.4; 68.3 to 77.8; 58.9
+  to 78.5), as in S3's soak, where the CPU's stages slowed and the GPU's
+  held. So the rules are read on pairs from one sitting, and a reading
+  near 10%, like the GPU canvas's 9.0%, could fall either side of it.
+- **O5's rule applies.** After O4, preparing the input (the letterbox and
+  the tensor stages, the upload not counted) still takes 37 to 40% of a
+  detection (the median over photos), over the rule's 20%.
+- **A sitting can be disturbed.** On 2026-11-28 each of the three
+  finished benches had a stretch of 10 to 17 photos at 1.5 times the
+  median or more (native float16's thirds rose from 218 to 278 ms); the
+  GPU canvas's bench stopped after 9 photos when the owner answered a
+  call (the page went to the background), and the queue's last bench
+  never started. fp16-split32's first bench stopped at photo 101 around
+  20:02, before the call, and posted nothing, not even an error; the
+  API's log had rolled over before it was read, so why isn't known. With
+  Do Not Disturb on, 2026-11-29's sitting had no stretch, no photo at 1.5
+  times its median, and flat thirds.
+- **O3 can't pass R4 on this chain.** The stage it removes is the tensor
+  stage, the JavaScript loop (`getImageData` sits in the letterbox
+  stage): 14.8 ms of fp16-split32's 239.2. Without it the median would be
+  222.3 ms, 7.1% off at most, under R4's 10%, and under JSEP its Slice and
+  Cast run on the CPU, so the floats still cross to the GPU and the
+  model's run can only grow.
+
+What was found, the iPhone (the owner's 11 Pro Max, Chrome for iOS 158 on
+WebKit): i0, S3's app unchanged (JSEP, float32, parity on real-val),
+reloaded about 10 s after it opened and again about 10 s after Run, and
+then the app stopped (the owner, 2026-11-28); by the API's log its runs
+got 6 to 8 photos. That is S2's crash again, not a missing GPU: WebGPU
+ran there in S2 until the tab died.
+
+Found on the way:
+
+- The laptop slept with its lid closed (2026-11-29, on battery) and woke
+  with a new Wi-Fi address, `.194` to `.253`: the links given before it
+  stopped opening, while the API and its key lived on, and in 12 hours no
+  phone reached it. A sitting needs the lid open, and the address is read
+  again before each link (S3's rule).
+- A bench tab left open in the owner's Chrome kept running: 0.5 GB at 130%
+  CPU; closing it took swap from 9.1 to 6.6 GB. A whole set in the pane
+  added about 1 GB of swap while it ran, so each tab is closed once its
+  record is scored.
+
+Committed so far (2026-11-29, ten commits at the owner's ask, before O5's
+phone sitting). **A departure from S4's commit list:** the commits split
+by whole files, since `git add` takes a file whole and the ladder's steps
+share files. `live.py` holds the float16 file, O3's input and the rules;
+`session.ts` and the worker hold the native runtime, O4, O3's bytes and
+both letterboxes. So `feat: m2c uint8 input inside the graph` and
+`feat: m2c webgpu graph capture` became parts of commits named for what
+they hold. Each commit's tests ran alone in a worktree with absolute
+`.env` paths and `npm ci`:
+
+- the first commit: the 60 M2c pytest tests, none skipped;
+- the second and third: `export_live.py check` (the runs folder linked
+  in, read only) and the speed table, whose R4 reading matched
+  `rules-s4.json`'s;
+- then Vitest 175, 178, 197, 212, 224 and 224, each built (`tsc -b` and
+  `vite build`; the fourth also with `LIVE_HTTP=1`);
+- the sixth also ran the fixtures' 2 pytest tests and the fixtures
+  script, which wrote all three fixtures again byte for byte.
+
+oxlint flagged three lines of the shader's test: a typed array's slice
+spread into an array, which `toEqual` needs to compare it with a plain
+one. `Array.from` does the same without the warning, checked on the final
+state, where that file and all it imports are as in the sixth commit. The
+full test suite wasn't run.
+
 ### S5. Report · laptop
 
 `score_live.py`, `m2c_report.py`, and `results/m2c_live.md` from the
