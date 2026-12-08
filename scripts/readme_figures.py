@@ -1,8 +1,12 @@
-"""Make the README's figures into docs/assets/: ExpDate's, and M2b's charts.
+"""Make the README's figures into docs/assets/: ExpDate's, and the detectors' charts.
 
     python scripts/readme_figures.py                 # every figure
-    python scripts/readme_figures.py --only m2b      # M2b's two charts alone (S15)
+    python scripts/readme_figures.py --only m2b      # the charts from the run records alone
 
+  detector_progress_{light,dark}.png
+                            the README's opening chart: expiry dates found by
+                            M1's, M2's and M2b's detectors, on store set v2
+                            and on ExpDate test
   expdate_dates.jpg         12 labelled expiry dates from the ExpDate test
                             split, each showing a different difficulty
   expdate_small_dates.jpg   3 whole test photos with the expiry boxed, and
@@ -18,9 +22,10 @@
                             precision, one point per arm
 
 ExpDate's figures use only ExpDate photos (CC BY 4.0, credited in the
-README). M2b's charts are drawn from the run records alone
-(bestbefore.m2b_results.chart_data), counts only; each prints its alt
-text, which the README carries. Store photos never go into a figure.
+README). The opening chart and M2b's two are drawn from the run records
+alone (bestbefore.m2b_results: progress_data, chart_data), counts only; each
+prints its alt text, which the README carries. Store photos never go into a
+figure.
 """
 from __future__ import annotations
 
@@ -197,6 +202,94 @@ def size_chart(real: np.ndarray, synth: np.ndarray, theme: str) -> plt.Figure:
              f"{len(synth):,} synthetic", color=t["ink_2"], fontsize=9, va="top")
     fig.subplots_adjust(left=0.08, right=0.97, top=0.80, bottom=0.14)
     return fig
+
+
+# --- The opening chart: the detector, milestone by milestone, from the run records ----------
+
+# What each milestone changed, under its name.
+PROGRESS_STEPS = {"M1": "public photos", "M2": "+ generated photos,\ntwice the resolution",
+                  "M2b": "+ real store photos,\na lower threshold"}
+# Each count's place beside its dot (points, the text's alignment), clear of the lines, the
+# whiskers and the grid.
+PROGRESS_LABELS = {"store": ((0, -17, "center"), (11, -9, "left"), (0, -20, "center")),
+                   "public": ((0, 12, "center"),) * 3}
+
+
+def progress_title(data: dict) -> str:
+    first, *_, last = (m["store"] for m in data.values())
+    return f"From {first['found']} to {last['found']} of {last['n']} store expiry dates found"
+
+
+def progress_chart(data: dict, theme: str) -> plt.Figure:
+    """The README's opening chart: the share of expiry dates each milestone's
+    detector finds on the two sets no model trained on. Store photos carry the
+    colour; the public benchmark is grey context. The dot is the detector
+    (seed 0, fixed before any run), the whisker its arm's range over 3 seeds."""
+    t = THEMES[theme]
+    series = (("public", t["muted"], "Public benchmark (ExpDate test)"), ("store", t["series"][0], "New store photos"))
+    fig, ax = plt.subplots(figsize=(7, 3.95), dpi=220)
+    fig.patch.set_facecolor(t["surface"])
+    ax.set_facecolor(t["surface"])
+    fig.subplots_adjust(left=0.085, right=0.975, top=0.755, bottom=0.235)
+    ax.set_xlim(-0.32, len(data) - 1 + 0.32)
+    ax.set_ylim(0, 112)                                    # room over 100% for the benchmark's counts
+    for key, colour, _ in series:                          # the store's line last, over the benchmark's
+        shares = [{k: 100 * m[key][k] / m[key]["n"] for k in ("found", "low", "high")} for m in data.values()]
+        ax.plot(range(len(shares)), [s["found"] for s in shares], color=colour, linewidth=2, zorder=3,
+                solid_capstyle="round", solid_joinstyle="round")
+        for x, (s, m) in enumerate(zip(shares, data.values())):
+            ax.plot([x], [s["found"]], marker="o", markersize=8.5, markerfacecolor=colour,
+                    markeredgecolor=t["surface"], markeredgewidth=1.6, zorder=4)
+            # The store's whisker, over its dot's ring so that a short one isn't cut off from the
+            # dot; the benchmark's (2 points at most) is smaller than its dot.
+            if key == "store":
+                ax.plot([x, x], [s["low"], s["high"]], color=colour, linewidth=1.4, zorder=4, solid_capstyle="butt")
+                for end in {s["low"], s["high"]} - {s["found"]}:
+                    ax.plot([x - 0.022, x + 0.022], [end, end], color=colour, linewidth=1.4, zorder=4,
+                            solid_capstyle="butt")
+            dx, dy, align = PROGRESS_LABELS[key][x]
+            ax.annotate(f"{m[key]['found']} of {m[key]['n']}", (x, s["found"]), xytext=(dx, dy),
+                        textcoords="offset points", ha=align, va="center", zorder=5,
+                        fontsize=10.5 if key == "store" else 9, fontweight="bold" if key == "store" else "normal",
+                        color=t["ink"] if key == "store" else t["ink_2"],
+                        path_effects=[pe.withStroke(linewidth=3, foreground=t["surface"])])
+    for x, name in enumerate(data):
+        ax.text(x, -0.05, name, transform=ax.get_xaxis_transform(), ha="center", va="top", fontsize=10,
+                fontweight="bold", color=t["ink"])
+        ax.text(x, -0.135, PROGRESS_STEPS[name], transform=ax.get_xaxis_transform(), ha="center", va="top",
+                fontsize=9, color=t["ink_2"], linespacing=1.25)
+    ax.set_xticks([])
+    ax.set_yticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"])
+    ax.tick_params(colors=t["muted"], labelsize=9, length=0)
+    ax.grid(axis="y", color=t["grid"], linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color(t["axis"])
+    fig.text(0.03, 0.965, progress_title(data), color=t["ink"], fontsize=13, fontweight="bold", va="top")
+    fig.text(0.03, 0.893, "Share of expiry dates each detector finds, on photos no model trained on",
+             color=t["ink_2"], fontsize=9.5, va="top")
+    fig.text(0.03, 0.028, "Dot: the milestone's detector, its run fixed in advance. Whisker: lowest to highest of "
+             "3 training runs.", color=t["muted"], fontsize=8, va="bottom")
+    handles = [Line2D([], [], color=colour, linewidth=2, marker="o", markersize=7, markeredgecolor=t["surface"],
+                      label=label) for _, colour, label in reversed(series)]
+    legend = fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.018, 0.862), ncol=2, frameon=False,
+                        fontsize=9.5, handlelength=1.8, columnspacing=1.8)
+    for text in legend.get_texts():
+        text.set_color(t["ink_2"])
+    return fig
+
+
+def progress_alt(data: dict) -> str:
+    """The opening chart's alt text, from the same numbers."""
+    def found(key: str) -> str:
+        return ", ".join(f"{name} {m[key]['found']} of {m[key]['n']}" for name, m in data.items())
+
+    ranges = ", ".join(f"{m['store']['low']} to {m['store']['high']} for {name}" for name, m in data.items())
+    *early, last = (f"{m['store']['false_boxes']:.2f}" for m in data.values())
+    return ("Line chart of the expiry dates each milestone's detector finds, on photos no model trained on. On store "
+            f"photos: {found('store')}. On the public ExpDate test: {found('public')}. Over three training runs the "
+            f"store counts range from {ranges}. The price: {', '.join(early)} and {last} false boxes a store photo.")
 
 
 # --- M2b's charts: store set v2, from the run records (docs/m2b-store-and-size.md, S15) -----
@@ -390,16 +483,19 @@ def alt_texts(data: dict) -> dict[str, str]:
 
 
 def m2b_charts() -> None:
-    data = m2b_results.chart_data()
-    if data is None:
-        print("M2b's charts: not drawn, store set v2's records aren't all here")
+    """The charts drawn from the run records: the opening one and M2b's two."""
+    data, progress = m2b_results.chart_data(), m2b_results.progress_data()
+    if data is None or progress is None:
+        print("The detectors' charts: not drawn, the final test's records aren't all here")
         return
     for theme in THEMES:
-        for stem, chart in (("m2b_v2_by_tag", by_tag_chart), ("m2b_v2_found_precision", found_precision_chart)):
-            fig = chart(data, theme)
+        for stem, chart, numbers in (("detector_progress", progress_chart, progress),
+                                     ("m2b_v2_by_tag", by_tag_chart, data),
+                                     ("m2b_v2_found_precision", found_precision_chart, data)):
+            fig = chart(numbers, theme)
             fig.savefig(OUT / f"{stem}_{theme}.png", facecolor=fig.get_facecolor())
             plt.close(fig)
-    for stem, text in alt_texts(data).items():
+    for stem, text in ({"detector_progress": progress_alt(progress)} | alt_texts(data)).items():
         print(f"{stem} alt text: {text}")
 
 

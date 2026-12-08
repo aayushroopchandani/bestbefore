@@ -1,7 +1,7 @@
 """M2b's results read back from the run records, as tables
 (docs/m2b-store-and-size.md, S11 on), for experiments/m2b-*/summarise.py
 and, from S15, scripts/m2b_report.py (results/m2b_detector.md) and the
-README's charts (scripts/readme_figures.py --m2b).
+README's charts (scripts/readme_figures.py --only m2b).
 
 Every rule comes from m2b.py, the code the chain applies on the cluster:
 each decision is worked out again with m2b.decisions() and compared with
@@ -1736,7 +1736,7 @@ def laptop_table(root: Path | None = None) -> str:
                       markdown_table(checks, left=("run",)))
 
 
-# --- The README's two charts: their numbers, from the records ---------------------------------
+# --- The README's charts: their numbers, from the records -------------------------------------
 
 CHART_MODELS = (("M1 (n640)", final_test.M1_RUNS), ("M2 (gen-rot-1280)", final_test.M2_RUNS),
                 ("M2b (n1280-ft)", arm_names(DETECTOR_ARM)))
@@ -1749,8 +1749,28 @@ def _spread(values: Sequence[float]) -> dict[str, float]:
     return {"mean": float(np.mean(values)), "low": float(min(values)), "high": float(max(values))}
 
 
+def progress_data(root: Path | None = None) -> dict | None:
+    """The numbers behind the README's opening chart: M1's, M2's and M2b's
+    detectors on the two sets no model trained on, `store` (store set v2)
+    and `public` (ExpDate test). For each: the expiry dates the detector
+    found (seed 0, fixed before any run) of `n`, its arm's lowest and
+    highest over the 3 seeds, and the detector's false boxes a photo. None
+    until every record is in."""
+    out: dict = {}
+    for label, names in CHART_MODELS:
+        milestone = out.setdefault(label.split(" ")[0], {})
+        for key, set_name in (("store", final_test.SET), ("public", "real-test")):
+            seeds = records_of(names, set_name, root)
+            if not all(seeds):
+                return None
+            found, n = zip(*(counted(s["iou0.5"], "expiry") for s in seeds))
+            milestone[key] = {"found": found[0], "low": min(found), "high": max(found), "n": n[0],
+                              "false_boxes": seeds[0]["iou0.5"]["false_boxes_per_photo"]}
+    return out
+
+
 def chart_data(root: Path | None = None) -> dict | None:
-    """The numbers behind the README's two charts, from store set v2's
+    """The numbers behind the README's two M2b charts, from store set v2's
     records (None until they are all in). `tags`: expiry dates found at each
     run's threshold, every expiry first, then each failure tag holding at
     least MIN_RATE of them, for M1's, M2's and the M2b detector's arms: the

@@ -855,3 +855,22 @@ def test_the_charts_rate_only_groups_of_three_or_more(records):
                                     "n1280-ft", "s1280-ft", "m1280-ft"]
     assert data["points"]["n1280-ft"]["found"] == {"mean": 49.0, "low": 48.0, "high": 50.0, "n": 68}
     assert data["points"]["M1 (n640)"]["precision"] == {"mean": 0.9, "low": 0.9, "high": 0.9}
+
+
+def test_the_opening_chart_reads_each_milestones_detector_on_both_test_sets(records):
+    r3_decided()
+    assert r.progress_data() is None                              # no final-test record in yet
+    full_world(decided=True)
+    data = r.progress_data()
+    assert list(data) == ["M1", "M2", "M2b"]
+    # seed 0's count, fixed before any run, inside its arm's range over the 3 seeds
+    assert data["M2b"]["store"] == {"found": 48, "low": 48, "high": 50, "n": 68, "false_boxes": 0.2}
+    assert data["M2"]["store"]["found"] == 44
+    assert [data[m]["public"]["found"] for m in data] == [637, 662, 664]
+    assert data["M1"]["public"] == {"found": 637, "low": 637, "high": 651, "n": 665, "false_boxes": 0.05}
+
+
+def test_the_opening_chart_waits_for_expdate_test_too(records):
+    full_world()
+    (r.final_run_dir(final_test.EXPDATE_TEST[2]) / "real-test.json").unlink()
+    assert r.chart_data() is not None and r.progress_data() is None
