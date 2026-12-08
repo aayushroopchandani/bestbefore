@@ -9,26 +9,29 @@ off-the-shelf OCR misses. It grows out of Scanify, a stock app built for a
 retailer whose inventory system has no expiry dates, and replaces that
 app's hand-written rules with trained models.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/detector_progress_dark.png">
+  <img alt="Line chart of the expiry dates each milestone's detector finds, on photos no model trained on. On store photos: M1 20 of 68, M2 46 of 68, M2b 65 of 68. On the public ExpDate test: M1 637 of 665, M2 662 of 665, M2b 664 of 665. Over three training runs the store counts range from 20 to 30 for M1, 46 to 51 for M2, 62 to 65 for M2b. The price: 0.02, 0.17 and 0.60 false boxes a store photo." src="docs/assets/detector_progress_light.png">
+</picture>
+
+<sub>The public benchmark looked nearly solved from the start, but in real
+stores the first detector found fewer than a third of the dates. Two
+milestones later that gap is nearly closed. The price is more false boxes,
+0.60 a photo against 0.02, for the date reader to reject.</sub>
+
 The project covers the full pipeline, from data to deployment:
 
-- **Date detector:** trained on the public ExpDate dataset, then on a custom
-  synthetic generator that draws what public data misses, across 200,000+
-  generated photos, then fine-tuned on real photos of Indian products. On
-  a new set of store photos, held out from all training, it finds 65 of 68
-  expiry dates (the first detector found 20), and still 664 of ExpDate
-  test's 665; the price is more false boxes for the reader to reject.
-- **Date reader:** reads each date as day / month / year and tells
-  the expiry from the manufacture date. Three readers are compared: a
-  CRNN written from scratch, PP-OCRv6 small fine-tuned for the phone, and
-  the vision-language model Qwen3-VL-2B. Before any training, PP-OCRv6
-  small read 78 of 81 store expiries from hand-drawn date boxes, none
-  wrong; the old app reads 57.
-- **Readability checker:** small enough to run on a phone's live
-  camera preview, warning staff before they take a photo that can't be read.
+| | What it is | Where it stands |
+|---|---|---|
+| **Date detector** | a small YOLO11, trained on public photos, 200,000+ generated ones and real photos of Indian products | **done:** finds 65 of 68 expiry dates in new store photos |
+| **Live boxes** | that detector running inside a phone's browser, on the live camera | **working, being tuned:** 4 detections a second on an Android phone |
+| **Date reader** | reads each date and tells the expiry from the manufacture date; three are compared: a CRNN written from scratch, PP-OCRv6 small fine-tuned for the phone, and the vision-language model Qwen3-VL-2B | **built, training queued:** before any training, PP-OCRv6 small reads 78 of 81 store expiries from hand-drawn boxes, none wrong; the old app reads 57 of them from the whole photo |
+| **Readability checker** | small enough for the live camera, it warns staff before they take a photo that can't be read | **next** |
 
-Models train on a university GPU cluster. Every result is measured against
-baselines on real store photos held out from all training, and broken down
-by failure type, not reported as one headline number.
+Models train on a university GPU cluster. Every result is measured on
+real store photos held out from training, against baselines, and broken
+down by failure type (dot-matrix, sideways, small print):
+[the detector's results](#m2b-result-store-photos-find-65-of-68-new-store-expiries-with-more-false-boxes).
 
 ![Twelve expiry dates cropped from product photos: dot-matrix print, a curved cap, faint ink, an out-of-focus date, an expiry printed above a production date, a month written as a word, a curved jar, a date under a lot code, low contrast, and three clean prints](docs/assets/expdate_dates.jpg)
 
@@ -47,11 +50,10 @@ different way. Photos: ExpDate (KIST, CC BY 4.0), cropped.</sub>
 - **A fair ablation.** M2's six arms each change one thing, the training
   data or the input size, and each trains on the same budget of 2.56
   million images, under one recipe, with three seeds.
-- **A GPU queue that runs itself.** Slurm jobs are queued and held on day
-  one, so they keep their place in a queue that can take days while the
-  code is still being written. Once running, they share one task list
-  through atomic claims, stop stalled runs and submit their own
-  replacements.
+- **A GPU queue that runs itself.** Slurm jobs wait in a queue that can
+  take days while the code is still being written. Once running, they
+  share one task list through atomic claims, stop stalled runs and submit
+  their own replacements.
 - **Every number traceable.** Each run records its settings, git commit,
   seed and library versions, and each training run the hashes of the data
   it trained on. Each generated photo comes from its own seeded random
@@ -104,13 +106,15 @@ exactly where the rules ran out.
 
 ### In the store
 
-The checker runs on every frame of the camera preview, so staff are told
-to move closer or turn the pack **before** taking the photo. Once a photo
-is taken, the detector finds the dates and the reader reads them.
+The detector draws its boxes on the live camera preview, and the checker
+runs beside it, so staff are told to move closer or turn the pack
+**before** taking the photo. Once a photo is taken, the detector finds the
+dates and the reader reads them.
 
 ```mermaid
 flowchart TD
     CAM["Phone camera<br/>live preview"] --> CHK{"Readability<br/>checker"}
+    CAM --> LIVE["Live date boxes<br/>on the preview"]
     CHK -- "unlikely to read" --> WARN["Warn: move closer,<br/>turn the pack"]
     WARN --> CAM
     CHK -- "looks readable" --> SHOT["Photo taken"]
@@ -120,15 +124,15 @@ flowchart TD
     READ --> INV["Inventory record"]
     BAR --> INV
     class DET built
-    class READ now
+    class READ,LIVE now
     class CHK planned
     classDef built fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef now fill:#fef3c7,stroke:#d97706,stroke-width:3px,color:#78350f
     classDef planned stroke-dasharray:5 4
 ```
 
-<sub>Green: built and measured. Amber: being built (M3). Dashed: still to
-build (M4 and M5).</sub>
+<sub>Green: built and measured. Amber: in progress (M2c and M3). Dashed:
+still to build (M4 and M5).</sub>
 
 ### How the models are built
 
@@ -150,12 +154,14 @@ flowchart TD
     DET --> READ["Date reader, M3<br/>CRNN, PP-OCRv6 small<br/>or Qwen3-VL-2B;<br/>expiry told from mfg"]
     PROD -- "date crops,<br/>with their text" --> READ
     GEN -- "676,218 crops,<br/>exact text" --> READ
-    STORE -- "M3" --> READ
+    STORE -- "410 crops" --> READ
+    DET --> LIVE["Live date boxes, M2c<br/>ONNX, in a phone<br/>browser"]
     READ --> DMG["Damaged copies, M4<br/>each labelled: does<br/>the reader still<br/>read it right?"]
     DMG --> CHK["Readability checker, M4"]
     CHK --> PHONE["ONNX, quantised, M5<br/>runs in a phone browser"]
+    LIVE -. "the same<br/>camera loop" .-> PHONE
     class DET built
-    class READ now
+    class READ,LIVE now
     class DMG,CHK,PHONE planned
     class STORE private
     classDef built fill:#dcfce7,stroke:#16a34a,color:#14532d
@@ -166,9 +172,9 @@ flowchart TD
 
 The reader trains on date crops whose text is known: ExpDate's
 transcriptions, the generator's own record of every token it drew, and
-the store's dates, which the owner types in next. ExpDate's Date and Components sets
-are left out: they are labelled one part at a time (day, month, year),
-not as a printed line.
+the store's dates, each typed in and checked against its photo. ExpDate's
+Date and Components sets are left out: they are labelled one part at a
+time (day, month, year), not as a printed line.
 
 The checker learns from the reader itself. Each damaged copy is labelled
 by whether the reader still gets the date right, so the checker learns
@@ -272,6 +278,10 @@ workers, within 2% of the fastest), the pilot gate (a short run had to box
 half of the generated validation dates before about 30 GPU-hours went to
 the generated arms; it boxed 97%) and the M2 detector.
 
+Holding a place has a limit, found the hard way: the cluster cancelled
+M3's two held jobs after 18 days (why isn't known), so M3's job joined the
+queue once its code was ready.
+
 ### How a result is earned
 
 ```mermaid
@@ -329,10 +339,12 @@ flowchart LR
     M1 --> M2["M2<br/>Synthetic<br/>generator"]
     M2 --> M2b["M2b<br/>Store photos,<br/>bigger detector"]
     M2b --> M3["M3<br/>Date<br/>reader"]
+    M2b --> M2c["M2c<br/>Live boxes on<br/>the phone"]
     M3 --> M4["M4<br/>Readability<br/>checker"]
     M4 --> M5["M5<br/>On the<br/>phone"]
+    M2c -.-> M5
     class M0,M1,M2,M2b done
-    class M3 now
+    class M2c,M3 now
     class M4,M5 planned
     classDef done fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef now fill:#fef3c7,stroke:#d97706,stroke-width:3px,color:#78350f
@@ -345,22 +357,23 @@ flowchart LR
 | M1 | Date detector | recall and mAP@0.5 on ExpDate test; expiry found on store photos | **done** 2026-10-21 |
 | M2 | Synthetic generator | an ablation showing what synthetic data adds on the store photos | **done** 2026-10-28 |
 | M2b | Store photos and a bigger detector | the M2b detector scored once on store set v2, by tag, cause and seen or unseen pack design, next to M1 and M2 | **done** 2026-11-21 |
+| M2c | Live date boxes on the phone | the app matches the detector it runs, and its speed is measured on a real phone | **in progress** |
 | M3 | Date reader | end-to-end date accuracy vs baselines A, B and C, by tag | **in progress** |
 | M4 | Readability checker | AUROC on held-out copies; SmartDoc-QA and SPAQ agreement; store photos | planned |
 | M5 | On the phone | size, latency per frame, accuracy kept after quantising | planned |
 
-### Progress so far
+### M0: what the data showed
 
-ExpDate is downloaded, checked, measured and converted to YOLO format.
-Looking at the data turned up three things that shape the next
-milestones:
+ExpDate was downloaded, checked, measured and converted to YOLO format.
+Looking at the data turned up three things that shaped every milestone
+since:
 
 - **The dates are small.** In real photos the median date box covers
   0.45% of the frame, about 16 px tall at YOLO's default 640 px input.
-  M1 compares 640 and 1280 px on a validation split.
+  M1 compared 640 and 1,280 px; from M2 on, the detectors read 1,280.
 - **ExpDate has almost no sideways dates** (0% of real date boxes), and
-  half its test set uses the Korean `YYYY.MM.DD` format. The M2 generator
-  has to supply sideways dates and the Indian formats seen in stores
+  half its test set uses the Korean `YYYY.MM.DD` format. So the M2
+  generator draws sideways dates and the Indian formats seen in stores
   (`April 2031`, `20260518`, `MM/YYYY-MM/YYYY` ranges).
 - **The synthetic photos pair PROD and EXP dates at random,** so they
   teach where dates are, not which one is the expiry.
@@ -727,6 +740,54 @@ and compute: [`results/m2b_detector.md`](results/m2b_detector.md). The
 plan and every slice's record:
 [`docs/m2b-store-and-size.md`](docs/m2b-store-and-size.md).
 
+### M2c, in progress: live date boxes on the phone
+
+A web page that draws the M2b detector's boxes on a phone's live camera
+picture. The model runs in the phone's own browser: nothing is installed,
+and no frame leaves the phone. It is a demo and a rehearsal for M5, since
+M4's checker will run in the same camera loop. The page stays private,
+because its model trained on the retailer's photos.
+
+```mermaid
+flowchart LR
+    CAM["Phone camera<br/>live picture"] --> GATE{"Held<br/>still?"}
+    GATE -- "yes" --> DET["M2b detector<br/>on the phone's GPU,<br/>the newest frame only"]
+    DET --> BOX["Boxes smoothed<br/>and drawn on<br/>the picture"]
+    GATE -- "no" --> CLR["Old boxes dimmed,<br/>then cleared"]
+```
+
+What it shows so far, on one Android phone (a 2025 flagship, so a best
+case):
+
+- **The same answers as the cluster.** In the phone's browser the detector
+  finds all 187 dates on ExpDate's validation photos, with the same AP as
+  in PyTorch (0.9949).
+- **Fast enough to aim with.** Held still, it makes 4.0 detections a
+  second, 236 ms each, and boxes appear 0.47 s after the hand stops.
+- **It rests.** On a picture that doesn't change it slows to one detection
+  a second. Over five minutes on one pack every minute's median stayed at
+  240 to 243 ms; before it rested properly, it had slowed from 236 to 264.
+- **The GPU makes it usable.** In the same bench a detection takes 240 ms
+  on the phone's GPU (WebGPU) and 710 on four threads of its CPU
+  (WebAssembly).
+
+Rules written before each measurement chose what to keep:
+
+| Tried | Result | Kept? |
+|---|---|---|
+| float16 weights | 12.8% faster, no date lost | **yes** |
+| int8 weights | 57 of the store's 63 validation dates found, where float32 finds 60 | no |
+| padding each frame less (42% less work) | 2 of the store's 29 validation expiries lost | no |
+| drawing frames on a GPU canvas | 9.0% faster, under the 10% a speed-up must gain | no |
+| ONNX Runtime's newer WebGPU engine | 5 to 7% slower | no |
+| capturing the GPU's commands once | no faster | no |
+
+**iPhones aren't solved:** on an older one WebGPU crashes the tab, and the
+CPU manages about one detection a second. The target is Android. Next:
+preparing each frame on the GPU, a step that takes over a third of each
+detection, and then the report. Plan and every slice's record:
+[`docs/m2c-live-boxes.md`](docs/m2c-live-boxes.md).
+
 ### M3, in progress: the date reader
 
 A detector only finds dates. M3 reads them: it cuts each date box the
@@ -738,24 +799,28 @@ job:
 |---|---|
 | **CRNN + CTC**, written here from scratch | learn how text reading works, as a fair "from nothing" arm |
 | **PP-OCRv6 small**, fine-tuned | the reader for the phone: about 5 million parameters, pretrained on real text |
-| **Qwen3-VL-2B**, untrained and LoRA fine-tuned | the heavy comparison: reads the whole photo, needs no detector, and can work out an expiry from a shelf life |
+| **Qwen3-VL-2B**, untrained and LoRA fine-tuned | the heavy comparison, tried two ways: reading the same crops, and answering from the whole photo with no detector and no rules |
 
 ```mermaid
 flowchart TD
     PHOTO["Photo, upright"] --> DET["M2b detector<br/>date boxes and<br/>keyword boxes"]
     DET --> CUT["Cut each date box<br/>no padding"]
     CUT --> TURN["Read both ways up<br/>wide: 0° and 180°<br/>tall: 90° and 270°"]
-    TURN --> READ["Reader<br/>CRNN or PP-OCRv6"]
+    TURN --> READ["Reader<br/>CRNN, PP-OCRv6<br/>or Qwen3-VL-2B"]
     READ --> PARSE["Parser<br/>the dates in<br/>the text, or none"]
-    PARSE --> ROLE{{"Expiry: the latest<br/>date, unless a<br/>keyword says mfg"}}
+    PARSE --> ROLE{{"Expiry: the latest<br/>plausible date, unless<br/>a keyword says mfg"}}
     ROLE --> OUT["Expiry, or none"]
-    PHOTO -. "no detector" .-> VLM["Qwen3-VL-2B<br/>answers expiry<br/>and mfg itself"]
+    ROLE -- "only an mfg date" --> LIFE["Shelf life read:<br/>24 MONTHS<br/>FROM MFG"]
+    LIFE --> OUT
+    PHOTO -. "no detector,<br/>no rules" .-> VLM["Qwen3-VL-2B<br/>answers expiry<br/>and mfg itself"]
     VLM -.-> OUT
 ```
 
 <sub>The roles matter: on 12 of the 80 store training photos the latest
 printed date is not the expiry, because the expiry is on another face or
-must be worked out from a shelf life. Dashed: the VLM's own path.</sub>
+must be worked out from a shelf life. Plausible: not more than 24 months
+before the photo was taken, nor 120 after it. Dashed: the VLM's other
+way, from the whole photo.</sub>
 
 **First result: crops don't hurt a recogniser.** Scanify had found that
 RapidOCR read fewer dates from hand-drawn crops than from the whole
@@ -804,21 +869,43 @@ small's recogniser, untrained. C against the fine-tuned reader is
 exactly what training the reader adds. Details:
 [`experiments/m3-crop-reading`](experiments/m3-crop-reading/README.md).
 
-Where it stands (2026-11-14):
+**Second result: reading a date isn't knowing which date it is.**
+Qwen3-VL-2B, also untrained, reads the most of those 198 store crops: 189,
+with 4 wrong. (On ExpDate's, PP-OCRv6 small still reads more.) Yet shown a
+whole pack and asked for its expiry, it is wrong about as often as it is
+right:
 
-- **The cluster is ready:** M3's GPU jobs held in the queue since day
-  one, the environments set up, the pretrained models fetched at pinned
-  versions and hashed, and llama.cpp built: Qwen3-VL-2B runs on 4 CPUs at
-  23 tokens a second.
-- **The training crops are cut:** 698,988 crops in 8 LMDB files (4.7 GiB)
-  in under 6 minutes on one 24-CPU job. 676,218 come from gen-v2, each
-  with its exact text and turned upright by its block's known turn; the
-  rest are ExpDate's 17,709 date crops and the validation suites. About 4
-  or 5 in 64 generated crops show no print a reader could read (ink
-  nearly the colour of its background, or noise), so training leaves them
-  out.
-- **Next:** the owner types the text of every store date box (with
-  PP-OCRv6's read as a proposal), then the CRNN.
+| Qwen3-VL-2B, untrained, on the store's validation photos | Right | Wrong | None |
+|---|---:|---:|---:|
+| reading each date's crop (60 dates) | 58 | 1 | 1 |
+| asked for the expiry, from the whole photo (30 photos) | 10 | 9 | 11 |
+| the same, its answer held to a fixed format | 13 | 17 | 0 |
+
+In the second row, 8 of the 9 wrong answers are the manufacture date. So
+the pipeline keeps what the model lacks: boxes round the keywords beside
+each date, and rules that use them. Given true boxes and true text, those
+rules get 62 of the 64 store training photos that print an expiry right
+and none wrong, and claim no date on the 8 that show none
+([`experiments/m3-pipeline`](experiments/m3-pipeline/README.md)). And at
+over a second a read, against PP-OCRv6's hundredth of one, Qwen3-VL-2B is
+there for comparison, never for the phone.
+
+Where it stands (2026-12-02):
+
+- **The crops are ready:** 699,398 of them. 676,218 are cut from gen-v2,
+  each with its exact text and turned upright by its block's known turn;
+  the rest are ExpDate's, the store's (410) and the validation suites.
+  Print too faint to see, 0.17% of the generated crops, is left out of
+  training.
+- **The readers are ready:** the CRNN (4.55 million parameters),
+  PP-OCRv6 small (5.28 million) and both of Qwen3-VL-2B's ways of reading
+  each passed a trial run on the cluster's CPUs.
+- **The rules came first:** which reader wins, how sure it must be to
+  answer, and whether shelf lives are read at all. They were committed as
+  code before any reader trained.
+- **Training waits for a GPU:** one job of 18 training and 13 scoring
+  tasks, about 14 GPU-hours. Then come the results on crops, end to end on
+  validation photos, and store set v2 and ExpDate test, once.
 
 Plan and every slice's record:
 [`docs/m3-date-reader.md`](docs/m3-date-reader.md).
@@ -983,10 +1070,25 @@ pip install -e ".[train,synth,ensemble]"
 scripts/pull_cluster_results.sh               # run records, suites, the chain's decisions
 python experiments/m2b-final-test/summarise.py   # and the other m2b-* experiments
 python scripts/m2b_report.py                  # writes results/m2b_detector.md
-python scripts/readme_figures.py --only m2b   # the two M2b charts in this README
+python scripts/readme_figures.py --only m2b   # this README's charts of the detectors' results
 ```
 
-M3 runs on the cluster too: its job scripts are `slurm/m3_*.sbatch`, and
+M2c's web app is in `web/` (React, TypeScript, Vite and ONNX Runtime
+Web). Its tests need neither a phone nor the model:
+
+```bash
+cd web
+npm ci
+npm test
+```
+
+Running it needs the M2b detector, which isn't published.
+`scripts/export_live.py` exports it to ONNX (the `live` extra),
+`scripts/live_api.py` serves it, and `npm run build` then
+`npm run preview` serve the page to a phone on the same Wi-Fi (steps in
+[`docs/m2c-live-boxes.md`](docs/m2c-live-boxes.md)).
+
+M3 runs on the cluster: its job scripts are `slurm/m3_*.sbatch`, and
 its steps are in its plan. M3's crop experiment is summarised on the laptop by
 `experiments/m3-crop-reading/summarise.py`, once its run folder is
 copied from the cluster (its README has the steps). The readers need
@@ -1008,6 +1110,7 @@ bestbefore/
 ├── scripts/         command-line entry points
 ├── slurm/           cluster job scripts (from M1)
 ├── experiments/     one folder per question: script + README (from M1)
+├── web/             the live-boxes app for the phone (M2c)
 ├── tests/
 ├── data/            not in git: ExpDate, converted labels, store photos
 └── results/         summary tables in git; per-run outputs are not
@@ -1024,8 +1127,8 @@ flowchart TD
     subgraph lib["src/bestbefore/"]
         DATA["Data<br/>expdate, yolo, derived,<br/>store, store_train,<br/>store_text"]
         SYNTH["synth/<br/>spec, text, render,<br/>warp, compose,<br/>camera, make"]
-        MODEL["Model and scoring<br/>detector,<br/>detection_eval,<br/>baselines/"]
-        READER["reader/<br/>crops, piles,<br/>shards, parse"]
+        MODEL["Model and scoring<br/>detector,<br/>detection_eval,<br/>baselines/, live"]
+        READER["reader/<br/>crops, crnn, ppocr,<br/>vlm, parse, roles,<br/>pipeline"]
         RULES["Milestones<br/>m1, m2, m2b, m3:<br/>arms, mixes,<br/>decision rules"]
         INFRA["Infrastructure<br/>chain, slurm,<br/>runs, config"]
         DATA ~~~ RULES
@@ -1033,7 +1136,9 @@ flowchart TD
         MODEL ~~~ INFRA
         READER ~~~ RULES
     end
+    CLI -- "the detector,<br/>as ONNX" --> WEB["web/<br/>React app on<br/>the phone"]
     lib --> REC[("results/runs/<br/>one record per run")]
+    WEB -- "phone<br/>benches" --> REC
     REC --> REP["results/<br/>reports, written<br/>from the records"]
     TESTS["tests/<br/>pytest"] -.-> lib
 ```
@@ -1070,10 +1175,14 @@ flowchart TD
 - [`results/store_test_set_v2.md`](results/store_test_set_v2.md) and
   [`results/store_set_v3.md`](results/store_set_v3.md): what was frozen
   for store sets v2 and v3, by hash and counts
+- [`docs/m2c-live-boxes.md`](docs/m2c-live-boxes.md): the M2c plan: the
+  detector on a phone's live camera, its speed and every slice's record
 - [`docs/m3-date-reader.md`](docs/m3-date-reader.md): the M3 plan: three
   readers, the crops they train on, and every slice's record
 - [`experiments/m3-crop-reading`](experiments/m3-crop-reading/README.md):
   untrained readers on tight date boxes, and why Scanify's crops failed
+- [`experiments/m3-pipeline`](experiments/m3-pipeline/README.md): the rules
+  that pick the expiry, measured with perfect reading
 
 ---
 
