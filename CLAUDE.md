@@ -226,7 +226,15 @@ this repo.
   177 to 184 and 107 to 109 (M2b S12; this line first mixed the two
   measures). Freezing yolo11n's backbone doesn't make it faster. The M2b
   suite (5,070 photos, 7 sets) scores a run in about 2 minutes there (12 on
-  24 CPUs).
+  24 CPUs). M3's readers on one H100 in bf16 (S10, job 74592, `cn6`, 16
+  loader workers): the CRNN trains at 6,090 to 6,680 crops a second at
+  batch 256, its first run waiting for the loader 24% of its time (the
+  node's file cache cold), every later one 0 to 2%; PP-OCRv6 small
+  fine-tunes at 2,370 at batch 128, the GPU its limit. Qwen3-VL-2B's LoRA
+  fine-tunes peaked at 18.7 GiB on photos (3.55 examples, 1,791 tokens a
+  second) and 9.1 GiB on crops (38.1 examples, 4,186 tokens) by
+  `cuda_peak_gib`. That 7 h 50 min job kept 3.6 of its 24 CPUs busy on
+  average.
 - **Job limits** (checked 2026-10-22): QOS `limit_gpu_qos` is the
   account's only QOS, so it covers **every** job on every partition,
   CPU-only ones and other projects' too: **2 running** and **5 submitted**
@@ -327,7 +335,9 @@ this repo.
   (`torch.backends.mkldnn.flags(enabled=False)`); the same step replayed
   in a fresh process on `mn1` was finite at every oneDNN ISA, AMX
   included. Float32 passed (job 73971, `cn4`): CPU smokes run as
-  `m3_cpu.sbatch smoke-crnn fp32`. The CRNN (4.55M parameters) trains
+  `m3_cpu.sbatch smoke-crnn fp32`. On the H100 bf16 is fine: the CRNN's
+  10 runs and PP-OCRv6's 3 trained to their ends with no non-finite step
+  (M3 S10, job 74592). The CRNN (4.55M parameters) trains
   at 161 crops a second there in float32 on 22 threads (116 on 14
   threads of `cn3` with 16 loader workers, M3 S9's rehearsal); ONNX Runtime
   reads a crop in 8.4 ms on 22 threads. PP-OCRv6 small (5.28M, a
@@ -363,6 +373,12 @@ this repo.
   `score_reader.py` (M3 S9, job 74581, 4 CPUs of `cn2`,
   `OMP_WAIT_POLICY=PASSIVE`) read every crop suite, 5,293 crops both ways,
   in 95 s: 11.5 to 13.8 ms a crop, 1.39 GB by `sacct`'s sample.
+  A GPU node's CPUs score ONNX as the CPU nodes do: that file read the
+  same 5,293 crops alike on `cn6` (M3 S10, job 74592) and `cn2`,
+  confidences within 1.4e-6 (Slurm shows both as 2 × 24 x86-64 cores, not
+  their model). **Thread counts reorder readers** (M3 S10): on 24 threads
+  of `cn6` the CRNN read a crop in 2.9 ms and fine-tuned PP-OCRv6 small in
+  4.2; on the laptop's 4 threads 28.2 and 20.9 ms, on 1 thread 92 and 60.
 - **Storage:** home is on a shared 114 TB parallel filesystem
   (`/fs1/home`). **Quota: 950 GB** (hard limit 1 TB), no limit on the
   number of files; about 65 GB was already used on 2026-10-14. It is

@@ -47,7 +47,12 @@ released: at the owner's word **GPU job `74592` was submitted that day,
 not held**; it waits behind older jobs. A CPU rehearsal of the chain's
 CRNN smoke and scoring passed (job `74600`), and the CRNN's other runs now
 wait until seed 0 reads (`4697863`, the commit the job runs). Next: its
-runs, then S10. M2b is done
+runs, then S10. **S10 done 2026-12-09** (job `74592` ran all 18 training
+and 13 scoring tasks at `4697863`, none failed or retried, bf16 throughout;
+band 3, **R2 `all`**, **R3 PP-OCRv6 fine-tuned**, on the laptop's
+milliseconds, where the CRNN is the slower reader: 28.2 ms a crop against
+20.9; the tables in `m3-crnn-data` and `m3-ppocrv6`). Next: S11, the VLM.
+M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
 one of M2b's outputs says so. The learnings
@@ -3572,6 +3577,206 @@ laptop's CPU (from ONNX, a few hundred real-val crops: light), written to
 R3 waits for (S9). READMEs of
 `m3-crnn-data` and `m3-ppocrv6`. The VLM's crop rows join these tables in
 S11. **Commits:** `docs: m3 plan, S10's readers`
+
+**Done 2026-12-09** (one session; the laptop and the cluster's login
+node; no job submitted, nothing rerun). The tables are in
+[`experiments/m3-crnn-data`](../experiments/m3-crnn-data/README.md) and
+[`experiments/m3-ppocrv6`](../experiments/m3-ppocrv6/README.md), each
+rebuilt from the run records by its `summarise.py`, which works the
+band, R2 and R3 out again with `m3.py`'s own functions and exits 1 if
+they differ from `m3-decisions.json`.
+
+**The state, checked first:**
+
+- The laptop at `f8020b9`, equal to `origin/main`, the owner's
+  `docs/m2-synthetic-generator.md` uncommitted and left alone. The
+  cluster's checkout clean at `4697863`, the chain's commit; not pulled
+  (S10's cluster checks ran as copies in `/tmp`, removed after). `squeue
+  --me` empty all session.
+- **Job `74592`: `COMPLETED`, exit 0**, 2026-12-02 16:07:25 to 23:58:14 on
+  `cn6` (one H100 NVL, driver 560.35.05), 7 h 50 min of its 3 days.
+  `sacct`: TotalCPU 28 h 36 min (3.6 of its 24 CPUs busy on average),
+  MaxRSS 11.3 GB by its sample.
+- **Every task, from its log and records:** all 18 training tasks and 13
+  scoring tasks ran once each, in the plan's order, each logged `[done]`;
+  no `[retry]`, no failure (`results/runs/m3-failures/` was never made),
+  `m3-claims/` empty, and the job ended "nothing left that a GPU job could
+  do". Every run record: `4697863`, clean, `retry_of` none, `failed` none;
+  every CTC run in bf16 (`amp`), its export's parity 1.0 on real-val's 374
+  reads; each VLM run `ended`.
+- **The seed-0 gate:** the CRNN smoke read nothing at its 390 steps, as
+  the CPU rehearsal (`74600`) had, but passed `m3.ctc_smoke` (its loss
+  5.2 → 3.2); **`crnn-all-s0` read from its first evaluation** (real-val
+  0.909 exact at step 1,953, pooled 0.717), so `m3.ctc_reads` released
+  the CRNN's other 8 runs and none was blocked.
+- **bf16 on the H100:** the CRNN's 10 runs and PP-OCRv6's 3 trained to
+  their ends with no non-finite step, so **the float32 retry never ran**.
+- **The pull** (`scripts/pull_cluster_results.sh`): every M3 run's
+  `run.json`, `progress.json`, `suites.json`, the public suites' `rows/`,
+  `m3-decisions.json` and the logs. No store crop's key or text came over
+  (searched); the store suites' rows stayed in 15 owner-only folders on
+  the cluster (0 files open to others).
+
+**What the job took**, against "Compute budget":
+
+| Task | Took | Plan |
+|---|---|---|
+| CRNN smoke | 4 min | 5 min |
+| CRNN, 9 runs | 26 to 33 min each, 4.11 h in all | about 0.6 h each, 5.4 h |
+| PP-OCRv6 fine-tune, 3 runs | 16 to 17 min each, 0.83 h | about 0.5 h each, 1.5 h |
+| VLM photo arm: smoke, fine-tune | 4 min; 1 h 54 min | 0.2 h; about 3 h |
+| VLM crop arm: smoke, fine-tune | 2 min; 44 min | 0.2 h; 1 to 3 h |
+| scoring, 13 CTC runs on the job's CPUs | 18 to 25 s each | 3 to 10 min |
+| **the job** | **7 h 50 min** | **about 14 h** |
+
+**The rules** (the chain's, reproduced on the laptop by `m3.decisions()`
+and both `summarise.py`):
+
+- **The band: 3**, the floor: CRNN `all`'s seeds read 59, 60 and 60 of
+  store-val's 60 dated crops (a spread of 1).
+- **R2: `all`**, the highest mean on store-val (59.67; `exp+gen` 57.67,
+  `exp` 56.00), all three passing the guard. **The guard passed `all` by
+  0.6 of a crop** summed over its seeds (mean real-val exact 0.9608, the
+  line 0.9597 under `exp`'s 0.9697): see the 172-against-169 finding
+  below for how little that is.
+- **R3: PP-OCRv6 fine-tuned**, decided on the laptop and written to
+  `m3-decisions.json` there: both pass the guard (PP-OCRv6's mean 0.9697
+  is `exp`'s exactly), store-val 60.00 against 59.67, inside the band;
+  the tie-break, **the laptop's milliseconds: PP-OCRv6 20.9 ms a crop,
+  the CRNN 28.2**. A later pull replaces the laptop's decisions file with
+  the cluster's (no R3); `m3.decisions()` gives R3 back from the records
+  and `m3-laptop-ms.json`, which a pull never touches (S9).
+
+**The laptop's milliseconds** (`experiments/m3-ppocrv6/laptop_ms.py`, its
+method written in its docstring before the first measure): the exported
+files copied from the cluster into the laptop's gitignored
+`data/checkpoints/m3/`, each checked by the SHA-256 it was scored with;
+real-val's 187 crops (their records byte-identical to the cluster's: the
+manifests differ only in host and time); `score_reader.py`'s own call,
+both reads; 4 threads (the M2's performance cores, as every earlier
+laptop measure), a warm-up, then 5 passes with the readers taking turns;
+1 thread beside it. Apple M2, on battery (low-power mode off), load
+average 1.8 to 2.2.
+
+| Reader | 4 threads, median (passes) | 1 thread | 24 threads of `cn6` (the job) | Reads as the cluster's |
+|---|---:|---:|---:|---:|
+| CRNN `all` (seed 0) | **28.2** (26.5 to 28.5) | 92.4 | 2.89 | 187 of 187 |
+| PP-OCRv6 fine-tuned (seed 0) | **20.9** (20.1 to 21.5) | 60.4 | 4.17 | 187 of 187 |
+| PP-OCRv6 off the shelf | 20.6 (19.9 to 21.1) | 59.8 | 4.33 | 187 of 187 |
+
+- **The order flips between the machines.** On the cluster's 24 threads
+  the CRNN is the faster; on the laptop's 4 or 1 it is the slower, every
+  pass apart. With the cluster's numbers the tie-break would have named
+  the CRNN; the rule names the laptop's because a phone has few cores.
+  Why (`count_macs.py`): the CRNN does about 2.26 billion multiply-adds a
+  read at 48 × 320 px (7 full-height convolutions), PP-OCRv6's
+  convolutions about 1.0 billion (on the official file; 13 nodes of its
+  attention unsized, so a floor). Many threads split the CRNN's large
+  convolutions well; few threads pay for the work itself. All three files
+  are plain float32 (no bf16 left in the CRNN's graph: checked).
+- **Not "light":** the measure took 4 minutes of the laptop's CPU (450 s
+  user), not the seconds the plan guessed: its 2 to 4 ms a crop
+  (decision 26) were the cluster's, and the laptop is 5 to 10 times
+  slower. Run once.
+
+**The readers on the crop suites** (no threshold; means of 3 seeds; exact
+text, then right / wrong / none):
+
+| Suite (crops) | CRNN `exp` | CRNN `exp+gen` | CRNN `all` | PP-OCRv6 off the shelf | PP-OCRv6 fine-tuned |
+|---|---|---|---|---|---|
+| real-val (187) | 181.3; 179 / 2.7 / 1.3 | 180; 177.7 / 3.3 / 2 | 179.7; 177.3 / 4 / 1.7 | 172; 175 / 5 / 3 | 181.3; 179 / 2.3 / 1.7 |
+| synth-val (2,100) | 1,129; 1,235 / 430 / 435 | 1,843; 1,833 / 211 / 56 | 1,847; 1,838 / 206 / 56 | 1,591; 1,622 / 106 / 372 | 1,894; 1,877 / 135 / 88 |
+| synth-val-v2 (2,400) | 1,449; 1,485 / 480 / 435 | 2,103; 2,077 / 276 / 47 | 2,090; 2,071 / 278 / 51 | 1,732; 1,759 / 123 / 518 | 2,116; 2,089 / 184 / 127 |
+| store-val (63; 60 dated) | 37.7; 56 / 2.3 / 1.7 | 60.7; 57.7 / 0 / 2.3 | 62.3; 59.7 / 0 / 0.3 | 58; 58 / 0 / 2 | 63; 60 / 0 / 0 |
+| store-train (169; 138) | 123.3; 113.7 / 15 / 9.3 | 148; 126 / 7.7 / 4.3 | 159; 133 / 2 / 3 | 145; 122 / 4 / 12 | 161.7; 135.3 / 1.3 / 1.3 |
+
+Findings (each README has the strata, the tags and the runs):
+
+- **The generator is what teaches the CRNN print beyond ExpDate's**
+  (`exp` → `exp+gen`: synth-val-v2 +653 exact, wrong 480 → 276; store-val
+  text +23). **`exp` reads store dates but not their letters:** 56 of 60
+  dates right, 37.7 of 63 texts exact; over its seeds it dropped 158 and
+  changed 42 of store-val's typed letters against 10 slips in its digits
+  (`store_chars.py`, on the cluster's owner-only rows, counts only).
+- **Store-val is nearly full** for every trained reader (59.7 to 60 of
+  60), and its 7 dot-matrix crops are read by all. It can choose between
+  readers only by its band, and R2 and R3 were both decided inside it.
+- **The store-train gap:** `all` over `exp+gen` gains 11 exact texts on
+  its own training crops (+6.5 points, wrong 7.7 → 2.0) and 1.7 on
+  store-val (+2.6 points), where `exp+gen` leaves only 2.3 to gain: the
+  store crops are partly remembered, and nothing says they hurt unseen
+  designs; 2.3 texts can't say more (v2, S13).
+- **Fine-tuning lifts PP-OCRv6 on every suite** and turns nones into reads:
+  on synth-val-v2 nones 518 → 127, right +330, wrong 123 → 184.
+- **PP-OCRv6 fine-tuned against CRNN `all`:** more exact text on every
+  suite, **fewer wrong reads everywhere** (synth-val-v2 184 against 278),
+  more nones (127 against 51); the CRNN rarely answers none. Every reader's
+  worst stratum is synth-val-v2's nozzle-rows (CRNN `all` 124.7 wrong of
+  300, PP-OCRv6 81): R4 (S12) has those to remove.
+- **Real-val's 172 (S9, the job) against S7b's 169 is the crop files**
+  (`s2_crops.py`): S2 read its own PNG crops with PaddleOCR, S9 and the job
+  read S3's JPEG 95 records of the same boxes through the official ONNX
+  file. Texts alike on 179 of 187; the 4 crops whose score differs all
+  move S3's way (3 exact more, 3 nones to right, wrong 5 both). The job's
+  ONNX path reads S2's files 169 and S3's 172, the same three crops apart,
+  so the runtime isn't the cause; the four crops are the same size (one
+  a pixel shorter). **Real-val's exact text moves about 3 crops (1.6
+  points) on invisible pixel changes**, more than the guard's 1 point on a
+  single run (the guard takes three seeds' mean, which damps it).
+
+**S9's "Not checked", answered by the job:**
+
+- bf16 on the H100: the CRNN and PP-OCRv6 trained to their ends (above);
+  the VLM's four runs ended (S11 reads them).
+- The smokes' memory and speed: the CRNN smoke 3,059 crops a second
+  training, 76% of its time waiting for a cold loader; the VLM's GPU
+  smokes peaked at 18.6 GiB (photo arm) and 8.0 GiB (crop arm) by
+  `cuda_peak_gib`, their probes' losses falling (0.66 → 0.17, 0.65 →
+  0.51); the fine-tunes peaked at 18.7 and 9.1 GiB, at 3.55 examples
+  (1,791 tokens) and 38.1 examples (4,186 tokens) a second.
+- The loader on `cn6`: the first CRNN run waited 24% of its time (up to
+  71% early, the node's file cache cold), every later run 0 to 2%;
+  PP-OCRv6 never waited (the GPU its limit).
+- The CUDA path and the chain's own loop in a GPU job: claims taken and
+  released, the decisions written as their inputs came in (band after
+  `all-s2`'s scoring, R2 after `exp-s2`'s), R3 left waiting. Not exercised:
+  a replacement job and the second job's wait (one job, which never ran
+  short of time).
+- ONNX Runtime's last bits on the GPU node: PP-OCRv6 off the shelf read
+  all 5,293 suite crops alike on `cn6` (the job) and `cn2` (S9's `74581`),
+  confidences within 1.4e-6. Slurm shows both as 2 × 24 x86-64 cores,
+  not their model.
+- Still open: why root cancelled the held jobs; R6's reading (both sets),
+  for the owner before S12.
+
+**Departures, each with its reason:**
+
+- **The tables live in each experiment's own `summarise.py`** (S2's
+  pattern), not yet in `m3_results.py`: S10's one commit is a docs commit,
+  and the report's module (S14) can lift them. Both reuse M2's tested
+  block writer (`m2_results.summarise`).
+- **Four small scripts beyond the slice's list**, each in its experiment
+  folder and printing counts only: `laptop_ms.py` (R3's input),
+  `count_macs.py` (why the order flips), `s2_crops.py` and
+  `store_chars.py` (cluster-side checks: S2's crop files, the store
+  suites' owner-only rows). None changes a rule or a decision.
+- `laptop_ms.py`'s record names `f8020b9` dirty: it ran before S10's
+  commit, the owner's M2 doc also uncommitted.
+
+**For the owner, not decided here:** which of PP-OCRv6's three seeds is
+"the M3 reader" in S12's pipeline and on the phone (the plan scores every
+run end to end, but names no seed for R3's reader); and whether to add
+CLAUDE.md's lesson "time readers on a small CPU: the cluster's 24 threads
+order them the other way" (Report: lessons go in with the owner's OK).
+
+**Not checked:** R4's thresholds and anything end to end (S12); the VLM's
+runs beyond their records' ending (S11); the laptop's measure on mains
+power and at other crop widths; a phone's browser (M5); PP-OCRv6's
+attention in the multiply-add count; why `exp` trains 8% slower; why
+`exp-s2` kept step 3,906 on its plateau (its real-val 0.963 there, 0.984
+at the end, by training's own evaluation: `exp`'s mean, the guard's
+reference, is a little low, which made the guard easier, not harder); store set v2 and ExpDate test
+(never opened).
 
 ### S11. VLM results · cluster, then CPU jobs
 
