@@ -1,5 +1,6 @@
 """The VLM's answers, images and examples (reader/vlm.py, scripts/make_vlm_set.py)."""
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -857,6 +858,49 @@ def test_what_the_grammar_changed_is_listed_photo_by_photo(tmp_path, load_script
     assert record["grammar_diff"]["real-val"]["answers_changed"] == 1
     listed = runs.read_json(tmp_path / "held" / "grammar-diff.json")
     assert [r["key"] for r in listed["real-val"]] == ["a"]
+
+
+# --- The fine-tuned arms (S11) ---------------------------------------------------------------------
+
+def _compared(identical=3, count=(3, 3), differ=None, ours_only=(), official_only=()):
+    return {"keys": {"differ": {}, "ours_only": {}, "official_only": {}},
+            "tensors": {"count": list(count), "identical": identical, "differ": differ or {},
+                        "ours_only": list(ours_only), "official_only": list(official_only)}}
+
+
+def test_a_projector_is_one_file_only_when_every_tensor_matches(load_script):
+    same = load_script("score_vlm").same_tensors
+    assert same(_compared())                                        # the metadata may differ: not looked at
+    assert not same(_compared(identical=2, differ={"v.blk.0.attn_q.weight": {"max_abs": 1e-3}}))
+    assert not same(_compared(count=(3, 4), official_only=["v.extra"]))
+    assert not same(_compared(identical=2, count=(3, 2), ours_only=["v.extra"]))
+
+
+def test_tensors_stops_when_a_pair_held_identical_differs(tmp_path, monkeypatch, load_script):
+    from bestbefore import runs
+    score_vlm = load_script("score_vlm")
+    monkeypatch.setattr(runs, "RUNS_DIR", tmp_path / "runs")
+    found = {"model": _compared(identical=1, differ={"blk.0.attn_q.weight": {}}), "mmproj": _compared()}
+    monkeypatch.setattr(score_vlm, "compare_files", lambda ours, other: found[ours.stem])
+    pairs = ["model=model.gguf,b.gguf", "mmproj=mmproj.gguf,d.gguf"]
+    args = type("A", (), {"pair": pairs, "name": "files", "identical": ["mmproj"]})
+    score_vlm.tensors_cmd(args)                      # LoRA moves the model's tensors: only the projector is held
+    args.identical, args.name = ["mmproj", "model"], "files-held"
+    with pytest.raises(SystemExit, match="model"):
+        score_vlm.tensors_cmd(args)
+    record = runs.read_json(next((tmp_path / "runs").glob("*-files-held")) / "run.json")
+    assert set(record["compared"]) == {"model", "mmproj"}        # recorded before it stops
+
+
+def test_a_photo_arms_confidences_keep_no_key_and_no_text(load_script):
+    score_vlm = load_script("score_vlm")
+    photos = [vlm.ValPhoto("store-val/7", Path("7.jpg"), vlm.Answer(Expiry(2027, 3, 1), None)),
+              vlm.ValPhoto("store-val/8", Path("8.jpg"), vlm.Answer(None, Expiry(2025, 3, 1))),
+              vlm.ValPhoto("real-val/x.jpg", Path("x.jpg"), None)]
+    rows = [{"confidence": 0.4, "answer": {"expiry": "2027-03-03", "mfg": None}, "text": "t", "key": "k"},
+            {"confidence": 0.9, "answer": {"expiry": "2027-03", "mfg": "2025-03-01"}},
+            {"confidence": None, "answer": {"expiry": None, "mfg": None}}]
+    assert score_vlm.confidences(rows, photos) == [[0.4, "wrong"], [0.9, "claimed"], [None, None]]
 
 
 # --- The chain's GPU smokes (S9) -----------------------------------------------------------------

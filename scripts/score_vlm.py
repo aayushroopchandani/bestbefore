@@ -1,7 +1,7 @@
 """M3 S7, S7b: Qwen3-VL-2B read through llama.cpp as GGUF, checked against
 the HF model (docs/m3-date-reader.md, "Qwen3-VL-2B", decisions 16 and 23).
 
-    python scripts/score_vlm.py tensors --pair model=OURS.gguf,OFFICIAL.gguf     # two files, tensor by tensor
+    python scripts/score_vlm.py tensors --pair model=OURS.gguf,OFFICIAL.gguf [--identical model]   # tensor by tensor
     python scripts/score_vlm.py compare --photos 50 --hf DIR --gguf ours=MODEL,MMPROJ --gguf official=MODEL,MMPROJ
     python scripts/score_vlm.py val --gguf untrained=MODEL,MMPROJ [--grammar]    # every real-val and store-val photo
     python scripts/score_vlm.py grammar-diff --free RUN --grammar RUN     # what the grammar changed (decision 25)
@@ -124,7 +124,8 @@ def tensors_cmd(args) -> None:
     for spec in args.pair:
         name, files = spec.split("=", 1)
         pairs[name] = tuple(Path(f) for f in files.split(","))
-    record = runs.start_run(args.name, {"pairs": {k: [str(f) for f in v] for k, v in pairs.items()}})
+    record = runs.start_run(args.name, {"pairs": {k: [str(f) for f in v] for k, v in pairs.items()},
+                                        "identical": args.identical})
     out = {}
     for name, (ours, official) in pairs.items():
         t0 = time.time()
@@ -136,6 +137,17 @@ def tensors_cmd(args) -> None:
               f"second only {sorted(out[name]['keys']['official_only'])} ({time.time() - t0:.0f} s)", flush=True)
         runs.update_run(record, compared=out)
     print(f"run record {record}")
+    apart = [n for n in args.identical if not same_tensors(out[n])]
+    if apart:
+        sys.exit(f"not every tensor byte-identical in {', '.join(apart)}")
+
+
+def same_tensors(compared: dict) -> bool:
+    """compare_files found the two files' tensors byte for byte alike (their
+    metadata may differ): S11 holds a fine-tuned arm's projector to it,
+    decision 24's one projector file for every model."""
+    t = compared["tensors"]
+    return not (t["differ"] or t["ours_only"] or t["official_only"]) and t["identical"] == t["count"][0]
 
 
 # --- Reading photos ---------------------------------------------------------------------------------------
@@ -275,12 +287,22 @@ def val_cmd(args) -> None:
         photos = vlm.val_photos(set_name)
         rows, info = read_gguf(name, files, photos, args.threads, private, grammar=grammar)
         out[set_name] = {**summary(rows, photos), "server": info,
-                         "by_tag": by_tag(rows, photos) if set_name == "store-val" else None}
+                         "by_tag": by_tag(rows, photos) if set_name == "store-val" else None,
+                         "confidences": confidences(rows, photos)}
         runs.write_json(private / f"{set_name}.json", [{"key": p.key, "truth": None if p.answer is None else p.answer.as_dict(),
                                                         "tags": p.tags, **r} for p, r in zip(photos, rows)])
         runs.update_run(record, results=out, answers=str(private))
         print(f"{set_name}: {out[set_name]}", flush=True)
     print(f"run record {record}")
+
+
+def confidences(rows: list[dict], photos: list[vlm.ValPhoto]) -> list[list]:
+    """Each answer's expiry confidence (decision 15; None when it gives no
+    date) and the expiry's score against the truth (vlm.score_answer: right,
+    wrong, none, claimed or null; None with nothing to score), in the set's
+    order: what R4 and the curves read, with no key and no text, as the crop
+    arm's records keep a store read (S7b)."""
+    return [[r["confidence"], vlm.score_answer(p.answer, r["answer"]).get("expiry")] for r, p in zip(rows, photos)]
 
 
 def by_tag(rows: list[dict], photos: list[vlm.ValPhoto]) -> dict:
@@ -688,6 +710,8 @@ def main() -> None:
     t = sub.add_parser("tensors")
     t.add_argument("--pair", action="append", required=True, help="NAME=OURS,OTHER: two GGUF files")
     t.add_argument("--name", default="m3-vlm-gguf-files")
+    t.add_argument("--identical", action="append", default=[],
+                   help="NAME: a pair whose tensors must all be byte-identical, or it exits 1")
     threads = int(os.environ.get("SLURM_CPUS_PER_TASK", "4"))
     for name in ("compare", "val", "one", "crop-speed", "crops", "s2", "crops-compare"):
         p = sub.add_parser(name)

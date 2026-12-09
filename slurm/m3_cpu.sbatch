@@ -73,11 +73,13 @@
 #         merged, converted, its files against the untrained ones, and the merged
 #         model against its GGUF on 4 real-val photos: a trained adapter takes
 #         the same path to llama.cpp. Needs the VLM set; owner-only (store photos).
-#   vlm-val [grammar]
+#   vlm-val [MODEL] [grammar]
 #         S7: the untrained model as our Q8_0 GGUF on every real-val and
 #         store-val photo (scripts/score_vlm.py val); store answers owner-only.
 #         `vlm-val grammar` (S7b, decision 25): the same, each answer held to
-#         vlm.ANSWER_GRAMMAR, the photo arm's scored row.
+#         vlm.ANSWER_GRAMMAR, the photo arm's scored row. MODEL (S11):
+#         untrained (the default), ft or crop-ft, each read with S7's one
+#         projector (decision 24); the fine-tuned ones once `vlm-ft` made them.
 #   vlm-crop-smoke
 #         S7b, first: the crop arm's seconds a read, 100 reads of real-val's
 #         crops (50 crops, both turns) through the untrained Q8_0, one server
@@ -93,11 +95,21 @@
 #         S7b: S2's hand-drawn crops (its own PNGs, real-val's and the store's)
 #         read by the untrained crop arm at R1's pad, as cut and turned
 #         (scripts/score_vlm.py s2), into an owner-only folder beside S2's run.
-#   vlm-crops SERVERS SUITE[:K/N] ...
+#   vlm-crops [MODEL] SERVERS SUITE[:K/N] ...
 #         S7b: the untrained crop arm on crop suites through llama-server,
 #         SERVERS side by side, each a share of the job's CPUs; SUITE:K/N reads
 #         the K-th of N runs of a long suite (scripts/score_vlm.py crops).
-#         Store suites' reads owner-only.
+#         Store suites' reads owner-only. MODEL as for vlm-val (S11: crop-ft).
+#   vlm-ft ARM
+#         S11: a fine-tuned arm (photo: run m3-vlm-ft-s0; crop: m3-vlm-crop-ft-s0)
+#         taken to llama.cpp as the smokes took theirs: its adapter merged and
+#         converted (Q8_0, and bf16 to tell Q8_0's rounding apart) into its run's
+#         folder under $CHECKPOINT_DIR/m3/vlm/; its files against S7's untrained
+#         ones, the projector's tensors byte-identical or the job stops (decision
+#         24: every model reads with S7's one projector); then its merged HF
+#         model (float32) against both GGUFs: the photo arm on S7's 50 real-val
+#         photos, the crop arm on all 187 real-val crops read both ways.
+#         Owner-only: the adapters have seen store photos.
 #
 #   cd ~/bestbefore && sbatch slurm/m3_cpu.sbatch crop-experiment
 #   cd ~/bestbefore && sbatch --cpus-per-task=4 --mem=8G --time=00:30:00 slurm/m3_cpu.sbatch store-crops
@@ -111,6 +123,9 @@
 #   cd ~/bestbefore && sbatch --cpus-per-task=8 --mem=48G --time=03:00:00 slurm/m3_cpu.sbatch vlm-crop-smoke
 #   cd ~/bestbefore && sbatch --cpus-per-task=8 --mem=24G --time=02:00:00 slurm/m3_cpu.sbatch vlm-s2 2
 #   cd ~/bestbefore && sbatch --cpus-per-task=8 --mem=24G --time=06:00:00 slurm/m3_cpu.sbatch vlm-crops 2 real-val synth-val:1/3
+#   cd ~/bestbefore && sbatch --cpus-per-task=8 --mem=48G --time=02:00:00 slurm/m3_cpu.sbatch vlm-ft photo
+#   cd ~/bestbefore && sbatch --cpus-per-task=8 --mem=32G --time=03:00:00 slurm/m3_cpu.sbatch vlm-val ft grammar
+#   cd ~/bestbefore && sbatch --cpus-per-task=16 --mem=48G --time=04:00:00 slurm/m3_cpu.sbatch vlm-crops crop-ft 4 real-val
 #SBATCH --job-name=m3-cpu
 #SBATCH --partition=short
 #SBATCH --cpus-per-task=24
@@ -128,7 +143,30 @@ MAIN=.venv/bin/python
 OCR=~/venvs/ocr-cpu/bin/python
 LLAMA=~/opt/llama.cpp/build/bin
 
-echo "started $(date '+%F %T') on $(hostname), task ${1:-none}, commit $(git rev-parse --short HEAD)"
+ck() {          # $CHECKPOINT_DIR
+    $MAIN -c 'from bestbefore.config import checkpoint_dir; print(checkpoint_dir())'
+}
+ft_run() {      # a fine-tuned VLM arm's checkpoint folder (ft: m3-vlm-ft-s0, crop-ft: m3-vlm-crop-ft-s0): exactly one
+    local found=("$(ck)"/m3/vlm/*-m3-vlm-"$1"-s0)
+    if [ ${#found[@]} -ne 1 ] || [ ! -d "${found[0]}" ]; then
+        echo "not exactly one m3-vlm-$1-s0 folder: ${found[*]}" >&2
+        return 1
+    fi
+    echo "${found[0]}"
+}
+gguf() {        # a VLM by name as score_vlm.py's NAME=MODEL,MMPROJ: S7's one projector for each (decision 24)
+    local root run
+    root=$(ck) || return 1
+    case "$1" in
+    untrained) echo "untrained=$root/m3/vlm-gguf/untrained/model-q8_0.gguf,$root/m3/vlm-gguf/untrained/mmproj-f16.gguf" ;;
+    ft|crop-ft)
+        run=$(ft_run "$1") || return 1
+        echo "$1=$run/gguf/model-q8_0.gguf,$root/m3/vlm-gguf/untrained/mmproj-f16.gguf" ;;
+    *) echo "unknown VLM '$1': untrained, ft or crop-ft" >&2; return 2 ;;
+    esac
+}
+
+echo "started $(date '+%F %T') on $(hostname), task ${*:-none}, commit $(git rev-parse --short HEAD)"
 case "${1:-}" in
 env)
     lscpu | grep "Model name"
@@ -270,10 +308,13 @@ vlm-smoke)
 vlm-val)
     umask 077                   # store-val's answers
     export OMP_WAIT_POLICY=PASSIVE
-    OUT=$($MAIN -c 'from bestbefore.config import checkpoint_dir; print(checkpoint_dir() / "m3" / "vlm-gguf")')/untrained
+    MODEL=untrained
     GRAMMAR=()
-    [ "${2:-}" != grammar ] || GRAMMAR=(--grammar)
-    $MAIN scripts/score_vlm.py val --gguf untrained="$OUT/model-q8_0.gguf,$OUT/mmproj-f16.gguf" "${GRAMMAR[@]}"
+    for arg in "${@:2}"; do
+        if [ "$arg" = grammar ]; then GRAMMAR=(--grammar); else MODEL=$arg; fi
+    done
+    G=$(gguf "$MODEL")
+    $MAIN scripts/score_vlm.py val --gguf "$G" "${GRAMMAR[@]}"
     ;;
 vlm-crop-smoke)
     umask 077                   # the stream draws store crops; the adapter has seen them
@@ -312,21 +353,52 @@ vlm-s2)
 vlm-crops)
     umask 077                   # store suites' reads
     export OMP_WAIT_POLICY=PASSIVE
-    OUT=$($MAIN -c 'from bestbefore.config import checkpoint_dir; print(checkpoint_dir() / "m3" / "vlm-gguf")')/untrained
+    MODEL=untrained
+    if ! [[ ${2:-} =~ ^[0-9]+$ ]]; then        # vlm-crops MODEL SERVERS ...
+        MODEL=${2:?the model or the servers side by side}
+        shift
+    fi
+    G=$(gguf "$MODEL")
     SERVERS=${2:?the servers side by side}
     shift 2
     for spec in "$@"; do
         PART=()
         [ "${spec#*:}" = "$spec" ] || PART=(--part "${spec#*:}")
-        $MAIN scripts/score_vlm.py crops --gguf untrained="$OUT/model-q8_0.gguf,$OUT/mmproj-f16.gguf" \
-            --servers "$SERVERS" --suite "${spec%%:*}" "${PART[@]}"
+        $MAIN scripts/score_vlm.py crops --gguf "$G" --servers "$SERVERS" --suite "${spec%%:*}" "${PART[@]}"
     done
-    CK=$($MAIN -c 'from bestbefore.config import checkpoint_dir; print(checkpoint_dir())')
-    open=$(find "$CK"/m3/vlm -perm /077 | wc -l)
+    open=$(find "$(ck)"/m3/vlm -perm /077 | wc -l)
     echo "entries open to others under the vlm's checkpoints: $open"
     ;;
+vlm-ft)
+    umask 077                   # the adapters have seen store photos (CLAUDE.md)
+    export OMP_WAIT_POLICY=PASSIVE
+    case "${2:-}" in
+    photo) NAME=ft ;;
+    crop) NAME=crop-ft ;;
+    *) echo "vlm-ft photo, or vlm-ft crop"; exit 2 ;;
+    esac
+    RUN=$(ft_run "$NAME")
+    UNTRAINED=$(ck)/m3/vlm-gguf/untrained
+    N=$SLURM_CPUS_PER_TASK
+    echo "the $2 arm: $(basename "$RUN"), adapter $(sha256sum "$RUN/adapter/adapter_model.safetensors" | cut -c1-16)"
+    [ -e "$RUN/merged" ] || $MAIN scripts/train_vlm.py merge --adapter "$RUN/adapter" --out "$RUN/merged"
+    [ -e "$RUN/gguf" ] || PYTHON=$MAIN scripts/vlm_gguf.sh "$RUN/merged" "$RUN/gguf" q8_0 bf16
+    $MAIN scripts/score_vlm.py tensors --name "m3-vlm-$NAME-files" --identical mmproj \
+        --pair model="$RUN/gguf/model-q8_0.gguf,$UNTRAINED/model-q8_0.gguf" \
+        --pair mmproj="$RUN/gguf/mmproj-f16.gguf,$UNTRAINED/mmproj-f16.gguf"
+    READERS=(--gguf "$NAME=$RUN/gguf/model-q8_0.gguf,$UNTRAINED/mmproj-f16.gguf"
+             --gguf "$NAME-bf16=$RUN/gguf/model-bf16.gguf,$UNTRAINED/mmproj-f16.gguf")
+    if [ "$2" = photo ]; then
+        $MAIN scripts/score_vlm.py compare --photos 50 --hf "$RUN/merged" --name m3-vlm-ft-gguf "${READERS[@]}"
+    else
+        $MAIN scripts/score_vlm.py crops-compare --crops 187 --hf "$RUN/merged" --threads "$N" \
+            --name m3-vlm-crop-ft-gguf "${READERS[@]}"
+    fi
+    open=$(find "$RUN" -perm /077 | wc -l)
+    echo "entries open to others in the run's folder: $open"
+    ;;
 *)
-    echo "unknown task '${1:-}': one of env, crop-experiment, crops-smoke, crops, store-crops, visibility, smoke-crnn, ppocr-route, vlm-set, vlm-gguf, vlm-smoke, vlm-val, vlm-crop-smoke, vlm-s2, vlm-crops"
+    echo "unknown task '${1:-}': one of env, crop-experiment, crops-smoke, crops, store-crops, visibility, smoke-crnn, ppocr-route, vlm-set, vlm-gguf, vlm-smoke, vlm-val, vlm-crop-smoke, vlm-s2, vlm-crops, vlm-ft"
     exit 2
     ;;
 esac
