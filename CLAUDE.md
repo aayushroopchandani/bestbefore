@@ -197,6 +197,13 @@ Plan each milestone as a sliced doc in `docs/` before writing its code.
   it drops a spurious last character PaddleOCR reads in the padding.
   A frame is 8 px, half the CRNN's, so stacked or wrapped text can be too
   long for a crop's own frames (2.5% of training crops).
+- **Time readers on a small CPU: the cluster's 24 threads order them the
+  other way** (M3 S10). On 24 threads of `cn6` the CRNN read a crop in
+  2.9 ms and fine-tuned PP-OCRv6 small in 4.2; on the laptop's 4 threads
+  in 28.2 and 20.9 ms, on 1 thread in 92 and 60. The CRNN does about 2.3
+  billion multiply-adds a read, PP-OCRv6 about 1.0 billion: many threads
+  hide the extra work, few pay for it. A phone has few cores, so R3's
+  tie-break uses the laptop's 4 threads.
 
 ---
 

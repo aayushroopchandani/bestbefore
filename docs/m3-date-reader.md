@@ -3765,9 +3765,9 @@ Findings (each README has the strata, the tags and the runs):
 
 **For the owner, not decided here:** which of PP-OCRv6's three seeds is
 "the M3 reader" in S12's pipeline and on the phone (the plan scores every
-run end to end, but names no seed for R3's reader); and whether to add
-CLAUDE.md's lesson "time readers on a small CPU: the cluster's 24 threads
-order them the other way" (Report: lessons go in with the owner's OK).
+run end to end, but names no seed for R3's reader). CLAUDE.md's lesson
+"time readers on a small CPU: the cluster's 24 threads order them the
+other way" went in with the owner's OK (2026-12-09, after S10's commit).
 
 **Not checked:** R4's thresholds and anything end to end (S12); the VLM's
 runs beyond their records' ending (S11); the laptop's measure on mains
