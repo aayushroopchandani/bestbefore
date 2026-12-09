@@ -581,7 +581,8 @@ this repo.
   10,586 crop reads in 1 h 48 min; `sacct`'s MaxRSS 39.4 GB, 48 GB asked,
   not killed (not looked into). `pull_cluster_results.sh` copies each
   log's mode: the M3 logs written before the jobs' `umask 077` (`73948` to
-  `74164`) are 664 on the cluster and arrive 664 (M3 S11). **`shutil.copy`
+  `74165`) were 664 on the cluster and arrived 664, until all were set to
+  600 on both sides on 2026-12-09 (M3 S11). **`shutil.copy`
   carries a file's mode past the umask** (664 into an owner-only folder,
   M3 S7): use `copyfile` there.
 - **GPU driver:** 560.35.05 on both GPU nodes (`nvidia-smi` in M1's job on

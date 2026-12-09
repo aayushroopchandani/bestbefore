@@ -3974,7 +3974,8 @@ Findings:
 - **`74165`'s log set to 600** on the cluster and the laptop: it prints
   S7's untrained store-val answers and was 664 (behind the 700 home folder
   on the cluster; a pull carries the mode to the laptop). The 17 older M3
-  logs, `73948` to `74164`, are still 664 on both: for the owner.
+  logs, `73948` to `74164`, were 664 on both too: set to 600 on both at
+  the owner's word, after S11's commit.
 
 **For the owner, not decided here:** R6's reading (both sets or store-val
 alone), before S12, as before.
