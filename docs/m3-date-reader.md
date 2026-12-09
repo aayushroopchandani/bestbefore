@@ -51,7 +51,16 @@ runs, then S10. **S10 done 2026-12-09** (job `74592` ran all 18 training
 and 13 scoring tasks at `4697863`, none failed or retried, bf16 throughout;
 band 3, **R2 `all`**, **R3 PP-OCRv6 fine-tuned**, on the laptop's
 milliseconds, where the CRNN is the slower reader: 28.2 ms a crop against
-20.9; the tables in `m3-crnn-data` and `m3-ppocrv6`). Next: S11, the VLM.
+20.9; the tables in `m3-crnn-data` and `m3-ppocrv6`). **S11 done
+2026-12-09** (CPU jobs `74823` to `74827` at `420d748`: both adapters
+merged and converted, the projector byte-identical, Q8_0 reading as the HF
+model on 49 of 50 photos and 367 of 374 crop reads; **the photo arm
+fine-tuned** real-val 151 / 5 / 1, store-val 27 / 3 / 0, the grammar
+changing none of its answers, R4 0.621; **the crop arm fine-tuned** reads
+less well than both small readers on every public suite, with far more
+wrong reads (synth-val-v2 514 against PP-OCRv6's 184), and ties them on
+the store, R4 0.6537; the table in `m3-vlm`). Next: S12, end to end on
+validation, once the owner settles R6's reading.
 M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
@@ -3793,6 +3802,191 @@ reference, is a little low, which made the guard easier, not harder); store set 
   constrained.
 
 **Commits:** `docs: m3 plan, S11's vlm`
+
+**Done 2026-12-09** (one session; the laptop, the cluster's login node and
+five CPU jobs; no GPU job, nothing retrained). The tables are in
+[`experiments/m3-vlm`](../experiments/m3-vlm/README.md), rebuilt from the
+run records by its `summarise.py` (M2's block writer, as S10).
+
+**The state, checked first:**
+
+- The laptop at `74dbf07`, equal to `origin/main`, the owner's
+  `docs/m2-synthetic-generator.md` uncommitted and left alone. The
+  cluster's checkout clean at `4697863`; `squeue --me` empty; 269 GB of
+  the quota used.
+- Both fine-tunes' records `ended` (job `74592`, `4697863`, clean): the
+  photo arm `20261202-170744-m3-vlm-ft-s0`, its last adapter (step 1,521)
+  kept as S7 set, SHA-256 `b4702499a030cfe5…`; the crop arm
+  `20261202-190353-m3-vlm-crop-ft-s0`, step 6,250 kept, the best pooled
+  and its last, `02aa9aec272d536b…`. Nothing merged yet; every folder
+  owner-only.
+- **The tallies, from the code** (`vlm.score_answer`): on a photo whose
+  truth prints the field, `right`, `wrong` or `none`; where it doesn't
+  (`other-face`, an unprinted mfg), `null` if the model wrote none and
+  `claimed` if it wrote a date. A crop's outcome (`crop_scores.suite_row`)
+  is None where its text gives no date. R4 (`m3.threshold`) counts
+  `wrong` against the cap; so the photo arm's `claimed` is passed to it as
+  wrong (a date where none is in view is a wrong read) and `null` as no
+  date.
+
+**The code first** (`420d748`, `feat:`, pushed and pulled on the cluster
+before any job): `m3_cpu.sbatch vlm-ft ARM` merges the adapter (float32,
+saved bf16), converts it (`vlm_gguf.sh`: Q8_0 and bf16), checks its
+tensors against the untrained files with the projector **required**
+byte-identical (`score_vlm.py tensors --identical`, exit 1 otherwise),
+then compares the merged HF model with both GGUFs; `vlm-val` and
+`vlm-crops` take a model's name; a photo pass's record keeps each answer's
+confidence and outcome (no key, no text), R4's input. 3 new tests; the
+94 of `test_vlm.py` pass.
+
+**The jobs** (`short`, all submitted 18:00:36 at `420d748`, the scoring
+ones `afterok` on their arm's check, each `COMPLETED` with exit 0; every
+output owner-only, 0 entries open to others; logs mode 600):
+
+| Job | Task | Node, CPUs | Took | TotalCPU | MaxRSS (sampled) |
+|---|---|---|---:|---:|---:|
+| `74823` | `vlm-ft photo`: merge, convert, tensors, HF against GGUF on S7's 50 photos | `cn2`, 8 | 45 min | 4 h 31 min | 10.6 GB |
+| `74824` | `vlm-ft crop`: the same, real-val's 187 crops both ways | `cn2`, 8 | 36 min | 2 h 59 min | 9.1 GB |
+| `74825` | `vlm-val ft`: 199 photos, free | `cn2`, 8 | 1 h 4 min | 7 h 55 min | 12.9 GB |
+| `74826` | `vlm-val ft grammar`: the same, constrained | `cn2`, 8 | 1 h 5 min | 7 h 59 min | 13.0 GB |
+| `74827` | `vlm-crops crop-ft 4`: all 7 suites, 10,586 reads, 4 servers × 4 threads | `cn3`, 16 | 1 h 48 min | 26 h 53 min | 39.4 GB |
+
+Against "Compute budget": the photo passes took about an hour each, as
+planned (on 8 CPUs, where S7's 27 minutes had 24); the crop suites 1 h
+48 min on 16 CPUs, against S7b's 3 h 54 min over two 8-CPU jobs.
+`74826` waited 1 h for the QOS's second running slot. The quota rose to
+289 GB (two merged models and their GGUFs, about 10 GB an arm).
+
+**Cluster-side checks on the login node** (counts only, run records):
+`grammar-diff` on the photo passes; `train_vs_gguf.py` and `turns.py`
+from `/tmp` copies, the cluster's checkout not pulled while S11's jobs ran
+(their records name `420d748`; the copies' SHA-256s `02b6b67f…` and
+`f3a7a049…` are the files committed in `2ba7f86`).
+
+**The GGUF path** (decision 16):
+
+- Each adapter moved 196 of the 310 Q8_0 tensors (the largest move
+  0.0099 photo, 0.021 crop), left 114 unchanged and **all 316 of the
+  projector's byte-identical**: decision 24's one projector holds. Q8_0
+  files, for S13 to check against:
+
+  | Arm | `model-q8_0.gguf` bytes | SHA-256 |
+  |---|---:|---|
+  | photo | 1,834,427,520 | `177c02ac873b4cfa60d94678eacd6b733f3a207813ada7caa398b704981581b4` |
+  | crop | 1,834,427,520 | `0dacbeb8573f7f170753dd0419702bb177b92bebbb4dbfc427384a985882ae34` |
+
+- HF (float32, CPU) against Q8_0 on the same pixels: the photo arm the
+  same text on 49 of 50 photos and the same expiry on 50 (the untrained
+  model in S7: 46 and 49); the crop arm 367 of 374 reads, **all 7 apart
+  upside-down reads**, none of the 187 upright. bf16 matched HF on 50 of
+  50 and 372 of 374: the gap is Q8_0's rounding.
+- Training's last validation (bf16 on the GPU, adapter unmerged) against
+  the GGUF's free answers: the same text on 197 of 199 photos, every
+  store-val one; one real-val expiry right in training, none through
+  llama.cpp. For these runs decision 16's hint was the result.
+
+**The results** (the README has every table):
+
+| | real-val | store-val |
+|---|---|---|
+| Photo arm, untrained free (S7) | 124 / 9 / 24 | 10 / 9 / 11 |
+| Photo arm, untrained constrained (S7b) | 140 / 17 / 0 | 13 / 17 / 0 |
+| **Photo arm, fine-tuned**, free and constrained alike | **151 / 5 / 1**, 1 claimed | **27 / 3 / 0**, 4 null |
+| Photo arm at R4 (0.621) | 151 / 3 / 4 (the claim counted wrong) | 26 / 0 / 4 |
+| Crop arm, untrained (S7b) | 166 / 11 / 6; 164 exact | 58 / 1 / 1; 61 of 63 |
+| **Crop arm, fine-tuned** | **170 / 13 / 0**; 170 exact | **59 / 1 / 0**; 62 of 63 |
+| Crop arm at R4 (0.6537) | 167 / 3 / 13 | 58 / 1 / 1 |
+| PP-OCRv6 fine-tuned (S10, 3 seeds) | 179 / 2.3 / 1.7; 181.3 exact | 60 / 0 / 0; 63 of 63 |
+
+Findings:
+
+- **The photo arm learnt what it was trained for.** store-val's clean and
+  small-print expiries all right (13, 7), sideways 5 / 2 / 0, dot-matrix
+  2 / 1 / 0, the 4 `other-face` photos null; on real-val an mfg named where
+  none is printed fell from 103 photos to 4.
+- **The grammar changed nothing** on the fine-tuned model: 0 answers of
+  199, confidences identical to the last digit. Decision 25 stays as
+  written; the grammar now costs nothing (17.0 s a real-val photo against
+  16.6 free) and guards nothing either.
+- **The fine-tuned crop arm reads more and guesses more.** Exact text up
+  on every suite, nones nearly gone (synth-val-v2 479 → 14), wrong reads
+  up (196 → 514; nozzle rows 41 → 262, synth-val's dot-matrix 58 → 147).
+- **It loses to both small readers on every public suite** (real-val 170
+  exact against PP-OCRv6's 181.3 and the CRNN's 179.7, beyond real-val's
+  3-crop noise; synth-val-v2 wrong 514 against 184 and 278) and ties them
+  on the store (one wrong store-val crop, dot-matrix, the same crop the
+  untrained arm misread, its confidence 0.698 above R4). **The autocorrect
+  risk is worse than the plan put it:** of its 514 wrong reads on
+  synth-val-v2, PP-OCRv6 fine-tuned reads 241 right, 166 wrong, 107 none;
+  on real-val it reads 12 of the 13 right on every seed. The VLM misreads
+  print the small reader gets, not only print nobody can read.
+- **Decision 14's premise fails for the VLM.** Upside-down print makes no
+  date for a CTC reader, so the parser picks the turn; the VLM writes a
+  date from either turn, so its confidence picks, and the fine-tuned arm
+  kept the upside-down read on 40 of real-val's 187 crops (untrained 15,
+  PP-OCRv6 fine-tuned 1). With the right-way-up read alone (`turns.py`,
+  an oracle) its wrong reads fall only 13 → 11 on real-val and 514 → 470
+  on synth-val-v2: the turn costs a little, the reading is the cause.
+  Decision 14 is unchanged; S12's crop arm reads with it as written.
+- **Against the plan's expectations:** the photo arm's fine-tuned row came
+  true (high, sideways up, dot-matrix middling, `other-face` clean); the
+  crop arm's "about PP-OCRv6 fine-tuned on store-val" yes, "better on
+  month words and rare formats" no (286 against 289.3), "more wrong reads
+  on worn print" yes and everywhere. Decision 26's "upper bound" holds for
+  the photo arm only: on crops the 21 MB reader is the better reader.
+- **Cost:** 2.65 GB (Q8_0 1.83, projector 0.82) against 21 MB; a crop
+  both ways 2.0 s on the laptop's CPU at 4 threads and 1.2 s on Metal
+  (`crop-speed`, 40 reads each, the same 40 texts, confidences within
+  0.034; the laptop's Q8_0 copy hashed equal to the cluster's) against
+  PP-OCRv6's 20.9 ms; 4.8 s on 4 threads a server of `cn3`.
+- **On the CPU, llama.cpp reads a photo slower than the HF model**: 16.9 s
+  against 10.0 on 8 threads (S7: 7.1 against 5.3 on 24), a crop alike
+  (1.4 s). Why wasn't looked into.
+- **The laptop's CPU beats the cluster's per thread** for llama.cpp: 1.0 s
+  a crop read on 4 threads against S7b's 1.31 s on 8 threads of `cn3`
+  (the cluster runs ggml's `zen4` variant, AMX set aside, S1).
+- **R3 after every pull:** `pull_cluster_results.sh` replaced the laptop's
+  `m3-decisions.json` four times with the cluster's, which has no R3;
+  `m3.decisions()` gave PP-OCRv6 fine-tuned each time and the laptop's file
+  was put back from its copy taken before S11. S10's two `summarise.py`
+  still exit 0.
+
+**Departures, each with its reason:**
+
+- **R4 is worked out for the two VLM arms only**, in `m3-vlm`'s README
+  with `m3.threshold`, not written to `m3-decisions.json`: `m3.decisions()`
+  leaves R4 to S12, where every reader's R4 is set together. The photo
+  arm's `claimed` counted as wrong, as above. Whether S12's R4 reads the
+  crop suites' reads (as here) or the pipeline's is left to S12.
+- **The crop suites ran as one 16-CPU job** (4 servers of 4 threads),
+  not split by suite: one submit slot under the QOS, and S7b's speed test
+  showed more servers gain little (8 to 9%). A read's seconds are one
+  server's own, 4 threads as in S7b, so the two arms' seconds compare.
+- **The laptop timed the fine-tuned crop arm** (light: 40 reads a
+  runtime), for the cost column; its records name `420d748` dirty (the
+  experiment folder and the owner's M2 doc uncommitted).
+- **Three experiment scripts beyond the slice's list**, in their own
+  `feat:` commit `2ba7f86`: `summarise.py`, and two cluster-side checks
+  printing counts only, `train_vs_gguf.py` (training's hint against the
+  result on every photo) and `turns.py` (added after the rows showed the
+  turned reads). The reading table lives in `m3-vlm`'s README with every
+  reader; S10's two READMEs are unchanged.
+- **`74165`'s log set to 600** on the cluster and the laptop: it prints
+  S7's untrained store-val answers and was 664 (behind the 700 home folder
+  on the cluster; a pull carries the mode to the laptop). The 17 older M3
+  logs, `73948` to `74164`, are still 664 on both: for the owner.
+
+**For the owner, not decided here:** R6's reading (both sets or store-val
+alone), before S12, as before.
+
+**Not checked:** either arm's spread (one seed each); the photo arm's
+derived expiries (not split in its records: S12); why llama.cpp is slower
+than HF on photos, and why the crop check's Q8_0 server peaked at 7.4 GiB
+(S7b's at 8 threads 4.1); the one real-val photo whose expiry moved from
+training to GGUF; the untrained crop arm on the laptop; store-val's pack
+designs against the photo arm's training photos (S13's v2 splits by
+design); the CTC readers' R4 and anything end to end (S12); store set v2
+and ExpDate test (never opened).
 
 ### S12. End to end on validation · CPU job, then laptop
 

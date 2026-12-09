@@ -567,8 +567,23 @@ this repo.
   the mapped model files not) at most 1.8 GiB. Two servers side by side
   on Metal ran out of the GPU's memory
   (`kIOGPUCommandBufferCallbackErrorOutOfMemory`, HTTP 500): the laptop
-  reads with one (M3 S7b). **`shutil.copy` carries a file's mode past the umask** (664
-  into an owner-only folder, M3 S7): use `copyfile` there.
+  reads with one (M3 S7b). Merging a LoRA into it and converting, on 8
+  CPUs of `cn2` (M3 S11, jobs `74823` and `74824`): the merge 61 s by its
+  own clock, Q8_0 27 s, bf16 19 s, the projector 12 s, yet each job took
+  7 to 8 minutes to reach its files, the rest spent loading (two jobs
+  reading the venv and the 4.3 GB base cold at once). **On a CPU
+  llama.cpp reads a photo slower than the HF model in float32**: 16.9 s
+  against 10.0 on 8 threads (the fine-tuned photo arm), 7.1 against 5.3
+  on 24 (S7); a crop alike, 1.4 s. **The laptop's CPU reads a crop faster
+  per thread**: Q8_0 on 4 threads of the M2 in 1.0 s a read (median of
+  40), 0.62 s on Metal, against 1.31 s on 8 threads of `cn3` (ggml's
+  `zen4` variant there). Four servers of 4 threads in a 16-CPU job read
+  10,586 crop reads in 1 h 48 min; `sacct`'s MaxRSS 39.4 GB, 48 GB asked,
+  not killed (not looked into). `pull_cluster_results.sh` copies each
+  log's mode: the M3 logs written before the jobs' `umask 077` (`73948` to
+  `74164`) are 664 on the cluster and arrive 664 (M3 S11). **`shutil.copy`
+  carries a file's mode past the umask** (664 into an owner-only folder,
+  M3 S7): use `copyfile` there.
 - **GPU driver:** 560.35.05 on both GPU nodes (`nvidia-smi` in M1's job on
   `cn6`, 2026-10-15, and M2's on `cn5`, 2026-10-24; the 570.86 first
   written here was seen on neither). Install PyTorch from the `cu128`
