@@ -59,8 +59,10 @@ fine-tuned** real-val 151 / 5 / 1, store-val 27 / 3 / 0, the grammar
 changing none of its answers, R4 0.621; **the crop arm fine-tuned** reads
 less well than both small readers on every public suite, with far more
 wrong reads (synth-val-v2 514 against PP-OCRv6's 184), and ties them on
-the store, R4 0.6537; the table in `m3-vlm`). Next: S12, end to end on
-validation, once the owner settles R6's reading.
+the store, R4 0.6537; the table in `m3-vlm`). **R6's reading settled
+2026-12-11** by the owner: the most right reads on store-val alone,
+real-val keeping its cap on wrong reads. Next: S12, end to end on
+validation.
 M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
@@ -1055,10 +1057,11 @@ def adopt_strip(before: list[dict], after: list[dict]) -> bool:
 
 def detector_threshold(rows: dict[float, list[dict]], b_wrong: int, cap: float = WRONG_CAP) -> float:
     """R6, end to end on store-val and real-val photos: the threshold with
-    the most right reads whose wrong reads are at most B's on store-val
-    (M0's reads on v1-val, S12's on v3-val) and at most cap x photos on
-    real-val; a tie goes to the higher threshold (fewer boxes to read).
-    Run again with M2b's detector before the final test."""
+    the most right reads on store-val (the owner's reading, 2026-12-11)
+    whose wrong reads are at most B's on store-val (M0's reads on v1-val,
+    S12's on v3-val) and at most cap x photos on real-val; a tie goes to
+    the higher threshold (fewer boxes to read). Run again with M2b's
+    detector before the final test."""
 ```
 
 ---
@@ -3977,8 +3980,16 @@ Findings:
   logs, `73948` to `74164`, were 664 on both too: set to 600 on both at
   the owner's word, after S11's commit.
 
-**For the owner, not decided here:** R6's reading (both sets or store-val
-alone), before S12, as before.
+**Settled by the owner on 2026-12-11, after S11's commit: R6 counts
+right reads on store-val alone**, not over both sets together as S9 read
+the rule (`m3.detector_threshold`); real-val still caps the wrong reads
+(at most 2% of its photos), and store-val's cap (B's wrong reads) and the
+tie rule stay. Why: the project is judged on store photos (v2), and M2b
+chose its own detector threshold on store photos; counted together,
+real-val's 158 photos would outweigh store-val's 34. Adding about 30 new
+store photos to steady the count was offered and not taken: the threshold
+is a coarse setting, the tie rule settles ties, and v2's labels come first.
+No rule's numbers changed.
 
 **Not checked:** either arm's spread (one seed each); the photo arm's
 derived expiries (not split in its records: S12); why llama.cpp is slower
