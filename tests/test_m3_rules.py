@@ -194,15 +194,22 @@ def test_r5_the_strip_stays_if_it_adds_more_right_than_wrong_and_at_most_one_wro
     assert m3.adopt_strip(before, photos(21, 1, 12))
 
 
-def test_r6_the_most_right_reads_within_both_caps_a_tie_to_the_higher_threshold():
+def test_r6_the_most_right_store_reads_within_both_caps_a_tie_to_the_higher_threshold():
     # B's wrong reads on store-val: 2; real-val: 100 photos, at most 2 wrong
     rows = {0.01: photos(30, 3, 1) + photos(95, 2, 3, "real-val"),         # store-val over B's
             0.05: photos(29, 2, 3) + photos(94, 3, 3, "real-val"),         # real-val over its cap
-            0.1: photos(28, 2, 4) + photos(93, 2, 5, "real-val"),          # 121 right
-            0.2: photos(27, 1, 6) + photos(94, 1, 5, "real-val"),          # 121 right, the higher threshold
-            0.3: photos(25, 0, 9) + photos(90, 0, 10, "real-val")}
+            0.1: photos(28, 2, 4) + photos(90, 2, 8, "real-val"),          # 28 right on store-val
+            0.2: photos(28, 1, 5) + photos(88, 1, 11, "real-val"),         # 28 too: the higher threshold
+            0.3: photos(27, 0, 7) + photos(99, 0, 1, "real-val")}          # the most right over both, 27 on store
     assert m3.detector_threshold(rows, b_wrong=2) == 0.2
     assert m3.detector_threshold({0.1: photos(1, 9, 0)}, b_wrong=2) is None
+
+
+def test_r6_real_vals_right_reads_never_choose():
+    # the owner's reading (2026-12-11): real-val only caps wrong reads
+    rows = {0.1: photos(29, 1, 4) + photos(80, 1, 19, "real-val"),
+            0.2: photos(28, 1, 5) + photos(99, 1, 0, "real-val")}
+    assert m3.detector_threshold(rows, b_wrong=2) == 0.1
 
 
 # --- The GPU smokes (S9): what passing means, fixed before they run ----------------------------

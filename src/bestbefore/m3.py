@@ -277,18 +277,19 @@ def detector_threshold(rows: Mapping[float, Sequence[dict]], b_wrong: int,
                        cap: float = WRONG_CAP) -> float | None:
     """R6, end to end on store-val and real-val photos (each row a photo:
     its "set" and "outcome"), by detector threshold: the threshold with the
-    most right reads (both sets together) whose wrong reads are at most B's
-    on store-val (`b_wrong`: M0's reads on v1-val, S12's on v3-val) and at
-    most cap x photos on real-val; a tie goes to the higher threshold
-    (fewer boxes to read). None if no threshold keeps within both. Run
-    again with M2b's detector before the final test."""
+    most right reads on store-val (the owner's reading, 2026-12-11: the
+    store judges, real-val only caps wrong reads) whose wrong reads are at
+    most B's on store-val (`b_wrong`: M0's reads on v1-val, S12's on
+    v3-val) and at most cap x photos on real-val; a tie goes to the higher
+    threshold (fewer boxes to read). None if no threshold keeps within
+    both. Run again with M2b's detector before the final test."""
     ok = []
     for t, photos in rows.items():
-        def wrong(name: str) -> int:
-            return sum(p["set"] == name and p["outcome"] == "wrong" for p in photos)
+        def count(name: str, outcome: str) -> int:
+            return sum(p["set"] == name and p["outcome"] == outcome for p in photos)
         real = sum(p["set"] == GUARD_SET for p in photos)
-        if wrong(STORE_SET) <= b_wrong and wrong(GUARD_SET) <= cap * real:
-            ok.append((sum(p["outcome"] == "right" for p in photos), t))
+        if count(STORE_SET, "wrong") <= b_wrong and count(GUARD_SET, "wrong") <= cap * real:
+            ok.append((count(STORE_SET, "right"), t))
     return max(ok)[1] if ok else None
 
 
