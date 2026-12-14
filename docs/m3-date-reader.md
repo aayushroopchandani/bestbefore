@@ -65,9 +65,10 @@ real-val keeping its cap on wrong reads. **S12 done 2026-12-14** (CPU jobs
 `74901` at `2cd9a6e` and `74907` at `20d812c`, both detectors at once at the owner's word: R4 for
 all 17 reader configurations from the crop suites; with M2's stand-in no
 threshold keeps store-val's wrong reads within B's 2, so R5 and R6 are
-undecided; with M2b's `n1280-ft-s0` **R6 0.7 and the strip goes** (0.5
-until the sweep went on to 0.9, at the owner's word), R3's
-reader reading store-val 24 / 1 / 5 against B's 24 / 2 / 4; the tables in
+undecided; with M2b's `n1280-ft-s0` **R6 0.4 and the strip goes** (0.5,
+then 0.7 when the sweep went on to 0.9, then 0.4 under the owner's tie
+rule of 2026-12-14: fewer wrong reads first), R3's reader reading
+store-val 24 / 0 / 6 against B's 24 / 2 / 4; the tables in
 `m3-pipeline`). Next: S13, the final test.
 M2b is done
 (2026-11-21): the M2b detector is
@@ -1069,6 +1070,11 @@ def detector_threshold(rows: dict[float, list[dict]], b_wrong: int, cap: float =
     the higher threshold (fewer boxes to read). Run again with M2b's
     detector before the final test."""
 ```
+
+**R6's tie rule changed 2026-12-14** (the owner's word, in S12, before
+store set v2 was opened): a tie in right reads on store-val goes to fewer
+wrong reads on store-val, then on real-val, then to the higher threshold.
+Why is in S12's record.
 
 ---
 
@@ -4019,14 +4025,16 @@ and ExpDate test (never opened).
 **Commits:** `feat: m3 operating points`, `docs: m3 plan, S12's validation`
 
 **Done 2026-12-14** (one session; the laptop, the cluster's login node and
-seven CPU jobs on `cn1`: tests `74899`, smoke `74900`, the pipeline
+eight CPU jobs on `cn1`: tests `74899`, smoke `74900`, the pipeline
 `74901`, understanding `74905`; then, the sweep on to 0.9, `74906` to
-`74908`; no GPU job, nothing retrained). The tables are in
+`74908`; then understanding at the new R6, `74909`; no GPU job, nothing
+retrained). The tables are in
 [`experiments/m3-pipeline`](../experiments/m3-pipeline/README.md#s12-the-pipeline-end-to-end-on-validation),
 rebuilt from the run records by its `summarise.py`. The code: `2cd9a6e`
 (`feat: m3 operating points`), then `227a09f` (a fix: `summarise.py` shows
 a reader not swept at R6's threshold as not run, where it crashed) and
-`20d812c` (`m3_cpu.sbatch e2e` takes `THRESHOLDS` and `DETECTORS`).
+`20d812c` (`m3_cpu.sbatch e2e` takes `THRESHOLDS` and `DETECTORS`) and
+`7c51fdb` (R6's new tie rule, `m3.detector_threshold`).
 
 **The state, checked first:**
 
@@ -4094,49 +4102,68 @@ a reader not swept at R6's threshold as not run, where it crashed) and
   wrong reads at every threshold, over B's 2 (real-val keeps within its
   cap from 0.02). It misses 9 to 18 of store-val's 29 printed expiries
   (0.01 to 0.5) and reads at most 18 right.
-- **With M2b's detector, R6 is 0.7 and the strip goes.** Swept to the
-  plan's 0.5, R6 was 0.5, **on the sweep's top edge**: store-val's right
-  reads were 24 from 0.1 to 0.2 and 0.4 to 0.5 (23 at 0.25 and 0.3), every
-  threshold within both caps, and the tie went to the highest. **At the
-  owner's word the sweep went on to 0.9** (R3's reader's three seeds in
-  `74906`, then every reader again in `74907`): 0.6 and 0.7 tie at 24
-  too, 0.8 reads 22 and 0.9 3, so **R6 moved to 0.7**, now inside the
-  sweep. R3's reader there: store-val 24 / 1 / 5 (B 24 / 2 / 4 on the same
-  34 photos), real-val 153 / 3 / 2, as at 0.5. Seeds 1 and 2 would give
-  0.7 and 0.1641.
+- **With M2b's detector, R6 is 0.4 and the strip goes.** It moved
+  twice. Swept to the plan's 0.5, R6 was 0.5, **on the sweep's top edge**:
+  store-val's right reads were 24 from 0.1 to 0.2 and 0.4 to 0.5 (23 at
+  0.25 and 0.3), every threshold within both caps, and the tie went to the
+  highest. **At the owner's word the sweep went on to 0.9** (R3's reader's
+  three seeds in `74906`, then every reader again in `74907`): 0.6 and
+  0.7 tie at 24 too, 0.8 reads 22 and 0.9 3, so R6 moved to 0.7 (store-val
+  24 / 1 / 5, real-val 153 / 3 / 2). **Then the owner changed the tie
+  rule** (below): R6 is 0.4. R3's reader there: store-val 24 / 0 / 6 (B
+  24 / 2 / 4 on the same 34 photos), real-val 154 / 2 / 2. 0.4 and 0.6
+  both read store-val 24 / 0 / 6; real-val breaks the tie (2 wrong
+  against 3). Seeds 1 and 2 would give 0.4 and 0.1641.
 - **The second sweep reproduced the first exactly**: every count at the
   first 11 thresholds came out the same in `74907` as in `74901`, for all
   15 readers on both sets, the VLM's crop arms among them.
-- **Lower tied thresholds read with fewer wrong reads**: 0.6 reads
-  store-val 24 / 0 / 6, 0.4 store-val 24 / 0 / 6 and real-val 154 / 2 / 2,
-  against 0.7's 24 / 1 / 5 and 153 / 3 / 2. The rule as written takes 0.7
-  (a tie in right reads goes to the higher threshold); its numbers aren't
-  changed.
+- **Above 0.4, a higher threshold turns a manufacture date into a wrong
+  expiry.** Each of R3's reader's wrong reads above 0.4 is one failure:
+  the detector drops the expiry's box, and the rules take an earlier date
+  as the expiry (`latest`), where at lower thresholds they had marked it
+  a manufacture date and answered none. On store-val it is **one pack
+  design**, four of whose photos are in store-val (its sideways photo at
+  0.5, its small-print one from 0.7, a clean one at 0.8, each read as the
+  same day two years before the expiry); on real-val one photo, from 0.5.
+  So the evidence is one store design and one real-val photo. Which box
+  takes the manufacture date's role with it isn't recorded.
+- **The owner's tie rule (2026-12-14, before store set v2 was opened):**
+  a tie in right reads on store-val goes to fewer wrong reads on
+  store-val, then on real-val, then to the higher threshold. The plan's
+  bar already put wrong reads first ("B's wrong-read rate first and its
+  right reads second"); the first tie rule's reason was fewer boxes to
+  read. It was changed after the sweep's counts were seen, on validation
+  only; R6's caps and its reading (store-val's right reads first) are
+  unchanged. The owner was told "four photos" before agreeing; that they
+  are one store design and one real-val photo was found after, and
+  reported to them.
 - **The threshold trades the detector's losses for the rules'.** With
   M2b, up to 0.1641 every printed expiry on store-val is found and some
   are lost to the roles (9 at 0.01, 4 at 0.1641); higher up the roles lose
-  fewer (none from 0.5) and the detector misses more (5 from 0.5 to 0.7).
+  fewer (none from 0.5) and the detector misses more (3 at 0.4, 5 from
+  0.5 to 0.7).
   Low-scoring boxes pull the rules to another date or a veto.
 - **The strip changes no count** with either detector, at any threshold,
   on either set. Real-val has no derived expiry and store-val one, on
   which the strip never gets a manufacture date to start from (from 0.5
-  up no read holds a date; below, the only date has no role and lies
-  before the photo's month, and the one or two strips read give no
-  expiry). R5's evidence is
+  up no read holds a date; up to 0.4 the only date has no role and lies
+  before the photo's month, and the one or two strips read, one at 0.4,
+  give no expiry). R5's evidence is
   that one photo; the S8 estimate (7 of 8 derived training phrases) is
   untested on validation.
-- **Readers at R6 (0.7)**: PP-OCRv6 reads store-val alike, every seed and
-  off the shelf (24 / 1 / 4 printed), the CRNN 19 to 24 right with 1 to 4
-  wrong; on real-val
-  PP-OCRv6 fine-tuned 153 / 2 / 2 (seeds 0, 1), the CRNN 146 to 151 right
-  with 3 to 7 wrong. The VLM's crop arm, fine-tuned: real-val 141 / 6 / 10,
-  store-val 24 / 1 / 4, at 7.3 s a store-val photo against PP-OCRv6's
-  0.67 s.
-- **Understanding (table 2), fine-tuned**: store-val printed both 21, only
-  the pipeline 3, only the photo arm 4 (all four missed by the detector
-  at 0.7), neither 1, the same at 0.5. The photo arm alone at its R4 reads store-val
-  26 / 0 / 4, the derived expiry among them: more than the pipeline, with
-  no wrong read, from the model that can't ship (decision 26).
+- **Readers at R6 (0.4)**: PP-OCRv6 reads store-val alike, every seed and
+  off the shelf (24 / 0 / 5 printed), the CRNN 20 to 24 right with 1 to 3
+  wrong; on real-val PP-OCRv6 fine-tuned 154 / 1 / 2 (seeds 0, 1), the
+  CRNN 147 to 152 right with 2 to 6 wrong. The VLM's crop arm, fine-tuned:
+  real-val 142 / 5 / 10, store-val 24 / 0 / 5, at 7.3 s a store-val photo
+  against PP-OCRv6's 0.67 s.
+- **Understanding (table 2), fine-tuned** (`74909` at 0.4): store-val
+  printed both 21, only the pipeline 3, only the photo arm 4 (3 missed by
+  the detector, 1 lost to the roles), neither 1; at 0.5 and 0.7 the same
+  counts, the photo arm's 4 all detector misses. The photo arm alone at
+  its R4 reads store-val 26 / 0 / 4, the derived expiry among them: more
+  than the pipeline's 24 / 0 / 6, from the model that can't ship
+  (decision 26).
 - **Every reader and both photo arms claim a date on real-val's one photo
   with no expiry in frame**; not looked into.
 - **Cost** (job `74901`, 16 CPUs of `cn1`, the VLM as 4 llama-servers of
@@ -4149,7 +4176,7 @@ a reader not swept at R6's threshold as not run, where it crashed) and
   R3's reader's three seeds in 3 min 20 s (`74906`), every reader with
   M2b in 50 minutes (`74907`, 16 CPUs of `cn1`, each pass within 10 s of
   `74901`'s), the understanding table under a second (`74905`,
-  `74908`). The smoke (`74900`, 5 photos a set, both
+  `74908`, `74909`). The smoke (`74900`, 5 photos a set, both
   detectors, every reader) took 10 minutes and set the job's size. The
   tests of S12's files: 191 passed, 1 skipped in 2 min 28 s on 4 CPUs
   (`74899`), run as a job because `mn1` SIGKILLed pytest three times
@@ -4161,9 +4188,12 @@ a reader not swept at R6's threshold as not run, where it crashed) and
 - **Both detectors in S12, not M2b's later** (the owner's choice, above).
 - **The sweep went on to 0.9 with M2b's detector** (the owner's word,
   after R6 first sat on 0.5, the top of S8's `THRESHOLDS`; S8 left S12
-  free to pass others). The rule is unchanged; R6 moved from 0.5 to 0.7.
-  `THRESHOLDS` in `score_pipeline.py` stays as S8 set it: the extra
-  thresholds are passed to the job.
+  free to pass others). R6 moved from 0.5 to 0.7. `THRESHOLDS` in
+  `score_pipeline.py` stays as S8 set it: the extra thresholds are passed
+  to the job.
+- **R6's tie rule changed** (the owner's word, after the sweep's counts
+  were seen, before store set v2 was opened): fewer wrong reads first, so
+  R6 moved from 0.7 to 0.4. Its caps and reading are unchanged.
 - **Two scripts beyond the slice's list**, in `2cd9a6e`: `b_store_val.py`
   (B's cap from the per-photo rows, on the laptop where they live) and
   `understanding.py` (cluster-side, it reads owner-only rows).
@@ -4171,8 +4201,9 @@ a reader not swept at R6's threshold as not run, where it crashed) and
   filled: S12's README gives every configuration at R4 on real-val's and
   store-val's crops, and the full table is S14's report.
 
-**Not checked:** thresholds between 0.7 and 0.8 (the sweep's step there
-is 0.1);
+**Not checked:** thresholds between 0.3 and 0.5 (the sweep's step there
+is 0.1); which box takes a manufacture date's role with it at higher
+thresholds;
 which low-scoring boxes (keyword or date) pull the rules away below 0.5;
 real-val's one photo every reader claims a date on; why the VLM's crop
 arm took longer with M2b's boxes; the strip on more than one derived

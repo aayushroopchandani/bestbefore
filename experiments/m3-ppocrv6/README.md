@@ -267,9 +267,9 @@ and `m3.decisions()` gives it back). It is M3's reader for S12's pipeline
 and the phone (M5). Which of its three seeds ships isn't a rule yet: S12
 scores every run end to end. **S12 since** ([`m3-pipeline`](../m3-pipeline/README.md#s12-the-pipeline-end-to-end-on-validation)): at
 the owner's word seed 0 sets R5 and R6. Every seed's R4 is 0 (every read
-kept). With M2b's detector at R6 (0.7) the fine-tuned runs read store-val
-24 / 1 / 4 each and real-val 153 / 2 / 2 (seeds 0 and 1) and
-151 / 4 / 2.
+kept). With M2b's detector at R6 (0.4) the fine-tuned runs read store-val
+24 / 0 / 5 each and real-val 154 / 1 / 2 (seeds 0 and 1) and
+152 / 3 / 2.
 
 **Not checked here:** the speed in a phone's
 browser (M5); the readers on the laptop's CPU at other widths than
