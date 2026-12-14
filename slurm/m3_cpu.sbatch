@@ -139,6 +139,8 @@
 #   cd ~/bestbefore && sbatch --cpus-per-task=16 --mem=48G --time=04:00:00 slurm/m3_cpu.sbatch vlm-crops crop-ft 4 real-val
 #   cd ~/bestbefore && sbatch --cpus-per-task=16 --mem=48G --time=01:00:00 slurm/m3_cpu.sbatch e2e smoke 5
 #   cd ~/bestbefore && sbatch --cpus-per-task=16 --mem=48G --time=06:00:00 slurm/m3_cpu.sbatch e2e all
+#   (S12's second sweep: THRESHOLDS=0.01,...,0.9 DETECTORS=m2b-n1280-ft-s0 sbatch ... e2e all; sbatch passes
+#   the environment on. Without them: score_pipeline.py's default thresholds, both detectors.)
 #SBATCH --job-name=m3-cpu
 #SBATCH --partition=short
 #SBATCH --cpus-per-task=24
@@ -418,6 +420,8 @@ e2e)
     LIMIT=()
     [ "$PART" != smoke ] || LIMIT=(--limit "${3:-5}")
     SERVERS=${SERVERS:-4}
+    THR=()
+    [ -z "${THRESHOLDS:-}" ] || THR=(--thresholds "$THRESHOLDS")
     READERS=()
     for run in $($MAIN -c 'from bestbefore import m3; print(" ".join(m3.CTC_CONFIGS))'); do
         READERS+=(--reader "run:$run")
@@ -425,18 +429,18 @@ e2e)
     if [ "$PART" = all ] || [ "$PART" = vlm ]; then
         $MAIN scripts/score_vlm.py confidences --model untrained-grammar
     fi
-    for det in $($MAIN -c 'from bestbefore import m3; print(" ".join(m3.DETECTORS))'); do
+    for det in ${DETECTORS:-$($MAIN -c 'from bestbefore import m3; print(" ".join(m3.DETECTORS))')}; do
         for set in real-val store-val; do
             if [ "$PART" != vlm ]; then
                 echo "== $det $set: $((${#READERS[@]} / 2)) CTC readers, $(date '+%T')"
                 time $MAIN scripts/score_pipeline.py --detector "$det" --set "$set" "${READERS[@]}" --r4 \
-                    --threads "$SLURM_CPUS_PER_TASK" "${LIMIT[@]}"
+                    --threads "$SLURM_CPUS_PER_TASK" "${THR[@]}" "${LIMIT[@]}"
             fi
             if [ "$PART" != ctc ]; then
                 for model in untrained crop-ft; do
                     echo "== $det $set: the VLM's crop arm, $model, $(date '+%T')"
                     time $MAIN scripts/score_pipeline.py --detector "$det" --set "$set" --reader "vlm:$(gguf "$model")" \
-                        --servers "$SERVERS" --threads "$SLURM_CPUS_PER_TASK" --r4 "${LIMIT[@]}"
+                        --servers "$SERVERS" --threads "$SLURM_CPUS_PER_TASK" --r4 "${THR[@]}" "${LIMIT[@]}"
                 done
             fi
         done
