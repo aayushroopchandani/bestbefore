@@ -146,17 +146,20 @@ def readers_block(detector: str, r4: dict, t: float, strip: bool, runs_dir: Path
         if None in recs.values():
             rows.append([f"`{config}`", thr(r4[config]["threshold"])] + ["not run"] * (3 * len(SETS) + 1))
             continue
-        key = next(k for k in recs["store-val"]["results"][variant] if abs(float(k) - t) < 1e-12)
+        keys = {s: next((k for k in recs[s]["results"][variant] if abs(float(k) - t) < 1e-12), None) for s in SETS}
+        if None in keys.values():                       # its newest record didn't sweep this threshold
+            rows.append([f"`{config}`", thr(r4[config]["threshold"])] + [f"not run at {thr(t)}"] * (3 * len(SETS) + 1))
+            continue
         cells = [f"`{config}`", thr(r4[config]["threshold"])]
         for s in SETS:
-            summ = recs[s]["results"][variant][key]
+            summ = recs[s]["results"][variant][keys[s]]
             cells += [rwn(summ["printed"]["all"]), rwn(summ["derived"]), claims(summ)]
         cells.append(f"{recs['store-val']['seconds']['read_per_photo']:.2f}")
         rows.append(cells)
         for s in SETS:
-            lost = recs[s]["results"][variant][key]["lost"].get("printed", {})
+            lost = recs[s]["results"][variant][keys[s]]["lost"].get("printed", {})
             lost_rows.append([f"`{config}`", s] + [num(lost.get(x, 0)) for x in LOST if x != "derived"])
-        by_tag = recs["store-val"]["results"][variant][key]["printed"]["by_tag"]
+        by_tag = recs["store-val"]["results"][variant][keys["store-val"]]["printed"]["by_tag"]
         tag_rows.append([f"`{config}`"] + [rwn(by_tag.get(tg)) for tg in TAGS if tg != "other-face"])
     return ("\n\n".join([
         table(head, rows),

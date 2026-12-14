@@ -105,3 +105,26 @@ def test_summarise_rebuilds_r4_to_r6_and_warns_when_the_decisions_file_differs(r
     assert "**Warning:**" not in text
     assert "**R6: 0.2**" in text and "the strip **goes**" in text and "**2 wrong reads**" in text
     assert "`ppocrv6-ft-s0`" in text and "understanding.py hasn't run" in text
+
+
+def test_a_reader_not_swept_at_r6s_threshold_shows_as_not_run(runs_dir):
+    s = load("summarise")
+    run_dir = runs_dir / "20261202-164612-m3-ppocrv6-ft-s0"
+    run_dir.mkdir()
+    runs.write_json(run_dir / "run.json", {"config": {"reader": "ppocrv6"}, "result": {},
+                                           "export": {"passed": True, "onnx": "x"}})
+    conf = [[0.99, "right", True]] * 50
+    runs.write_json(run_dir / m3.SUITES_FILE, {"suites": {x: {"confidences": conf} for x in m3.R4_SETS}})
+    r4 = m3.r4()
+    for i, set_name in enumerate(m3.R4_SETS):
+        d = runs_dir / f"20261214-1300{i:02d}-m3-{m3.pipeline_name(m3.M2B_DETECTOR, 'ppocrv6-ft-s0', set_name)}"
+        d.mkdir()
+        sweep = {"0.5": summary(24, 1, 5)}
+        runs.write_json(d / "run.json", {"config": {"min_score": r4["ppocrv6-ft-s0"]["threshold"], "strip": True,
+                                                    "limit": None},
+                                         "seconds": {"read_per_photo": 0.05},
+                                         "results": {"strip": sweep, "no_strip": sweep}})
+    assert "24 / 1 / 5" in s.readers_block(m3.M2B_DETECTOR, r4, 0.5, False, runs_dir)
+    text = s.readers_block(m3.M2B_DETECTOR, r4, 0.7, False, runs_dir)    # R6 moved past the reader's sweep
+    assert "not run at 0.7" in text and "24 / 1 / 5" not in text
+
