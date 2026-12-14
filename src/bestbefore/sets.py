@@ -18,10 +18,12 @@ from .samples import Sample
 # store: store test set v1 (store.V1), the retailer's photos that M0 to
 # M2 were tested on. v1-val: its validation part from M2b on, with v3's
 # (S5b), as the store export in $STORE_TRAIN_DIR holds it: numbered copies,
-# the M2b suite's store set (m2b.load_v1_val).
+# the M2b suite's store set (m2b.load_v1_val). v3-val: v3's validation part
+# alone, its original photos with v3's frozen labels (store.V3), as M0 read
+# v1's: baseline B on it is R6's cap with M0's v1-val reads (M3 S12).
 DERIVED = {**m2.DERIVED_SETS, **m2b.DERIVED_SETS}
 GENERATED = {**m2.GENERATED_SETS, **m2b.GENERATED_SETS}
-NAMES = (*expdate.SPLITS, "real-val", *DERIVED, *GENERATED, "store", m2b.STORE_SET)
+NAMES = (*expdate.SPLITS, "real-val", *DERIVED, *GENERATED, "store", m2b.STORE_SET, "v3-val")
 
 
 def load_set(name: str) -> list[Sample]:
@@ -40,11 +42,15 @@ def load_set(name: str) -> list[Sample]:
         return store.load_samples(store.V1)
     if name == m2b.STORE_SET:
         return m2b.load_v1_val()
+    if name == "v3-val":
+        from .store_train import v3_split
+        split = v3_split()
+        return [s for s in store.load_samples(store.V3) if split[s.id] == "val"]
     raise ValueError(f"unknown set {name!r}; one of {', '.join(NAMES)}")
 
 
 def runs_root(name: str) -> Path | None:
     """Where a run on this set keeps its files: data/store/runs/ for the
-    store photos (v1-val's too), which never go into results/; the default
+    store photos (v1-val's and v3-val's too), which never go into results/; the default
     otherwise."""
-    return store.RUNS_DIR if name in ("store", m2b.STORE_SET) else None
+    return store.RUNS_DIR if name in ("store", m2b.STORE_SET, "v3-val") else None

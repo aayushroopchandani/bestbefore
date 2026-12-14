@@ -398,12 +398,39 @@ def scored(name: str, root: Path | None = None) -> dict | None:
 
 def decisions() -> dict:
     """m3-decisions.json as it should now be: what earlier steps wrote (R1's
-    crop recipe, S6's route) kept, and every decision of the chain whose
-    inputs are complete: the band (CRNN `all`'s three seeds scored; fixed
-    once written), R2 (all nine CRNN runs scored) and R3 (R2's arm and the
-    three PP-OCRv6 fine-tunes scored, and the laptop's milliseconds a crop,
-    S10's, in LAPTOP_MS_PATH). R4 to R6 come from S12's CPU job."""
-    out = dict(runs.read_json(DECISIONS_PATH) or {})
+    crop recipe, S6's route) kept, and every decision whose inputs are
+    complete: the band (CRNN `all`'s three seeds scored; fixed once
+    written), R2 (all nine CRNN runs scored), R3 (R2's arm and the three
+    PP-OCRv6 fine-tunes scored, and the laptop's milliseconds a crop, S10's,
+    in LAPTOP_MS_PATH); R4 for every reader configuration whose crop suites
+    or photo answers are scored (S12); R5 and R6 for each of DETECTORS, once
+    R3's reader has run end to end on both sets at its R4 and B's store-val
+    count is in B_STORE_VAL_PATH (S12). Each is worked out again from the
+    records every time, the band excepted."""
+    out = _chain_decisions(dict(runs.read_json(DECISIONS_PATH) or {}))
+    if found := r4():
+        out["R4"] = found
+    b = runs.read_json(B_STORE_VAL_PATH)
+    if "R3" not in out or out["R3"]["reader"] is None or b is None:
+        return out
+    reader = r3_run(out)
+    if reader not in out.get("R4", {}):
+        return out
+    for name in ("R5", "R6"):
+        out[name] = {}
+    for detector in DETECTORS:
+        records = pipeline_records(detector, reader, out["R4"])
+        if records is None:
+            continue
+        points = operating_points(records, b["wrong"])
+        out["R5"][detector] = {"reader": reader, **points["R5"]}
+        out["R6"][detector] = {"reader": reader, "b_wrong": b["wrong"], **points["R6"],
+                               "runs": {s: r["run"] for s, r in records.items()}}
+    return out
+
+
+def _chain_decisions(out: dict) -> dict:
+    """The chain's decisions (S9): the band, R2 and R3, as their inputs complete."""
     crnn = {arm: [scored(f"crnn-{arm}-s{s}") for s in SEEDS] for arm in R2_ORDER}
     if "band" not in out and None not in crnn["all"]:
         out["band"] = {"band": store_band(crnn["all"]), "store_val_right": [r["store_val_right"] for r in crnn["all"]],
@@ -426,3 +453,183 @@ def decisions() -> dict:
                  "guard": {r: guard(seeds_mean(rows), ref) for r, rows in readers.items()},
                  "laptop_ms": {r: ms[r] for r in PHONE_READERS}, "ref": ref}
     return out
+
+
+# --- S12, the operating points (docs/m3-date-reader.md, "Operating points") -------------------------
+#
+# R4 reads each reader configuration's reads on real-val's and store-val's
+# crop suites (a CTC run's suites.json, the VLM crop arm's records: every
+# date box drawn by hand, its text known), or the photo arm's constrained
+# answers on those sets' photos: no detector, so R4 is one threshold a
+# configuration whatever detector feeds it. R5 and R6 read the pipeline's
+# records (scripts/score_pipeline.py: counts by threshold, before and after
+# the strip), R3's reader at its R4, one detector at a time.
+
+R4_SETS = (GUARD_SET, STORE_SET)          # each set on its own (m3.threshold)
+# The detectors S12's e2e job runs every reader on, the owner's choice of
+# 2026-12-14 (M2b's detector was chosen before S12 began): decision 21's
+# stand-in, M2's gen-rot-1280 seed 0, as the slice says; and M2b's detector
+# (M2b's R3, n1280-ft-s0), R6 "run again" with it for the final test.
+STAND_IN = "m2-gen-rot-1280-s0"
+M2B_DETECTOR = "m2b-n1280-ft-s0"
+DETECTORS = (STAND_IN, M2B_DETECTOR)
+# R5 and R6 are chosen for R3's reader: its seed 0, the owner's choice of
+# 2026-12-14 (as M2b's detector is its arm's seed 0: the file that would
+# ship). The other seeds' rows are shown beside it and decide nothing.
+R3_SEED = 0
+# Every CTC run end to end: the CRNN's nine, PP-OCRv6's three fine-tunes, and
+# PP-OCRv6 off the shelf (baseline C's reader: its official ONNX file).
+CTC_CONFIGS = (*(f"crnn-{arm}-s{s}" for arm in R2_ORDER[::-1] for s in SEEDS),
+               *(f"ppocrv6-ft-s{s}" for s in SEEDS), "ppocrv6-off")
+# The VLM's arms as R4 names them, each with its model's name in its records
+# (scripts/score_vlm.py crops: vlm-crops-<model>-<suite>; val: vlm-val-<model>).
+VLM_CROP = {"vlm-crop-untrained": "untrained", "vlm-crop-ft": "crop-ft"}
+VLM_PHOTO = {"vlm-photo-untrained": "untrained-grammar", "vlm-photo-ft": "ft-grammar"}
+# The photo arm's answers as R4's reads (S11): a date claimed where none is in
+# view is a wrong read; no date claimed there is no read.
+PHOTO_OUTCOME = {"claimed": "wrong", "null": None}
+# B's wrong reads on store-val (R6's cap): M0's on v1-val and S12's on
+# v3-val, laptop-only as R3's milliseconds are (experiments/m3-pipeline/b_store_val.py).
+B_STORE_VAL_PATH = RUNS_DIR / "m3-b-store-val.json"
+STRIP_VARIANTS = ("no_strip", "strip")    # a pipeline record's answers before and after the strip
+
+
+def _newest(name: str, done, root: Path | None = None) -> tuple[Path, dict] | None:
+    """The newest record of run m3-<name> that `done` accepts, and its folder."""
+    for d in reversed(run_dirs(name, root)):
+        rec = runs.read_json(d / "run.json")
+        if rec and done(rec):
+            return d, rec
+    return None
+
+
+def ctc_suite_reads(name: str, root: Path | None = None) -> dict | None:
+    """A CTC run's R4 input: each R4 set's crop reads, {"score", "outcome"},
+    from its suites.json (scripts/score_reader.py)."""
+    run_dir = finished_run(name, root)
+    suites = runs.read_json(run_dir / SUITES_FILE) if run_dir else None
+    if suites is None or not all("confidences" in suites.get("suites", {}).get(s, {}) for s in R4_SETS):
+        return None
+    return {"reads": {s: [{"score": c, "outcome": o} for c, o, _ in suites["suites"][s]["confidences"]]
+                      for s in R4_SETS}, "runs": [run_dir.name]}
+
+
+def crop_arm_reads(model: str, root: Path | None = None) -> dict | None:
+    """The VLM crop arm's R4 input: its reads of each R4 set's crops through
+    llama.cpp (score_vlm.py crops, one record a suite)."""
+    found = {s: _newest(f"vlm-crops-{model}-{s}", lambda r: "ended" in r and "confidences" in r, root)
+             for s in R4_SETS}
+    if None in found.values():
+        return None
+    return {"reads": {s: [{"score": c, "outcome": o} for c, o, _ in rec["confidences"]]
+                      for s, (_, rec) in found.items()}, "runs": [d.name for d, _ in found.values()]}
+
+
+def photo_arm_reads(model: str, root: Path | None = None) -> dict | None:
+    """The VLM photo arm's R4 input: its expiry answers on each R4 set's
+    photos (score_vlm.py val), confidence and outcome (PHOTO_OUTCOME). From
+    the pass's own record, or, for a pass recorded before records kept
+    confidences (S7b's), from score_vlm.py confidences' record of it."""
+    def has(rec: dict) -> bool:
+        return all("confidences" in ((rec.get("results") or {}).get(s) or {}) for s in R4_SETS)
+    found = _newest(f"vlm-val-{model}", has, root) or _newest(f"vlm-val-{model}-confidences", has, root)
+    if found is None:
+        return None
+    d, rec = found
+    return {"reads": {s: [{"score": c or 0.0, "outcome": PHOTO_OUTCOME.get(o, o)}
+                          for c, o in rec["results"][s]["confidences"]] for s in R4_SETS}, "runs": [d.name]}
+
+
+def r4_inputs(root: Path | None = None) -> dict[str, dict | None]:
+    """Every reader configuration's R4 input, None where it isn't scored."""
+    return {**{c: ctc_suite_reads(c, root) for c in CTC_CONFIGS},
+            **{c: crop_arm_reads(m, root) for c, m in VLM_CROP.items()},
+            **{c: photo_arm_reads(m, root) for c, m in VLM_PHOTO.items()}}
+
+
+def r4(root: Path | None = None) -> dict[str, dict]:
+    """R4 for every reader configuration that is scored: its threshold
+    (m3.threshold, each R4 set on its own), the records it read, and each
+    set's dates (the reads with a date to score)."""
+    out = {}
+    for config, found in r4_inputs(root).items():
+        if found is None:
+            continue
+        out[config] = {"threshold": threshold(found["reads"]), "runs": found["runs"],
+                       "dates": {s: sum(r["outcome"] is not None for r in rows) for s, rows in found["reads"].items()}}
+    return out
+
+
+def r3_run(decided: dict) -> str:
+    """The run R5 and R6 are chosen for: R3's reader, seed R3_SEED."""
+    reader = decided["R3"]["reader"]
+    return f"ppocrv6-ft-s{R3_SEED}" if reader == "ppocrv6" else f"crnn-{decided['R2']['arm']}-s{R3_SEED}"
+
+
+def pipeline_name(detector: str, reader: str, set_name: str) -> str:
+    """A pipeline run's name (after m3-): the detector, the reader configuration, the set."""
+    return f"pipeline-{detector}-{reader}-{set_name}"
+
+
+def pipeline_records(detector: str, reader: str, thresholds: dict, root: Path | None = None) -> dict | None:
+    """R3's reader end to end on each R4 set with one detector: the newest
+    finished record of each over the whole set (not a smoke's --limit),
+    read at its R4 (min_score equal to `thresholds`' R4 for it) with the
+    strip read; None until both exist."""
+    t = (thresholds.get(reader) or {}).get("threshold")
+    if t is None:
+        return None
+    out = {}
+    for s in R4_SETS:
+        found = _newest(pipeline_name(detector, reader, s),
+                        lambda r: ("results" in r and r["config"].get("min_score") == t and r["config"].get("strip")
+                                   and r["config"].get("limit") is None),
+                        root)
+        if found is None:
+            return None
+        out[s] = {**found[1], "run": found[0].name}
+    return out
+
+
+def photo_outcomes(summary: dict, set_name: str) -> list[dict]:
+    """A pipeline summary (reader/pipeline.summarise) as R5 and R6 read it,
+    one row a photo: a printed or derived expiry right, wrong or none; on a
+    photo with no expiry in frame a claimed date is a wrong read, else no
+    outcome (None: counted among the set's photos, never right or wrong)."""
+    rows = []
+    for tally in (summary["printed"]["all"], summary["derived"]):
+        for o in ("right", "wrong", "none"):
+            rows += [{"set": set_name, "outcome": o}] * tally[o]
+    none = summary["no_expiry"]
+    rows += [{"set": set_name, "outcome": "wrong"}] * none["claimed"]
+    rows += [{"set": set_name, "outcome": None}] * (none["n"] - none["claimed"])
+    return rows
+
+
+def _counts(rows: Sequence[dict]) -> dict:
+    return {o: sum(r["outcome"] == o for r in rows) for o in ("right", "wrong", "none")}
+
+
+def operating_points(records: Mapping[str, dict], b_wrong: int, cap: float = WRONG_CAP) -> dict:
+    """R5 and R6 for one detector from R3's reader's pipeline records on
+    real-val and store-val. The plan leaves their order open (each needs the
+    other's answer), so: R6 on the pipeline without the strip (the base);
+    R5 at that threshold on store-val (the strip is an add-on, judged on the
+    base, as M2b judged its add-ons); R6 again on the pipeline R5 keeps.
+    Thresholds are those both records swept."""
+    common = sorted(set.intersection(*(set(r["results"]["strip"]) for r in records.values())), key=float)
+    rows = {v: {float(t): [x for s, r in records.items() for x in photo_outcomes(r["results"][v][t], s)]
+                for t in common} for v in STRIP_VARIANTS}
+    base = detector_threshold(rows["no_strip"], b_wrong, cap)
+    if base is None:
+        return {"R5": {"strip": None, "why": "no threshold keeps within both caps without the strip"},
+                "R6": {"threshold": None, "base": None, "strip": None}}
+
+    def store(v: str) -> list[dict]:
+        return [r for r in rows[v][base] if r["set"] == STORE_SET]
+    keep = adopt_strip(store("no_strip"), store("strip"))
+    before, after = _counts(store("no_strip")), _counts(store("strip"))
+    final = detector_threshold(rows["strip" if keep else "no_strip"], b_wrong, cap)
+    return {"R5": {"strip": keep, "at": base, "before": before, "after": after,
+                   "added": {o: after[o] - before[o] for o in ("right", "wrong")}},
+            "R6": {"threshold": final, "base": base, "strip": keep, "swept": [float(t) for t in common]}}

@@ -313,3 +313,117 @@ def test_the_band_is_fixed_once_written(m3_runs):
     runs.write_json(seed_1 / m3.SUITES_FILE, record)
     assert m3.scored("crnn-all-s1")["store_val_right"] == 50
     assert m3.decisions()["band"] == first["band"] and first["band"]["band"] == 8
+
+
+# --- S12: R4 from the records, R5 and R6 per detector -----------------------------------------------
+
+def summary(right: int, wrong: int, none: int, derived=(0, 0, 0), no_expiry: int = 0, claimed: int = 0) -> dict:
+    """A pipeline.summarise result's counts."""
+    def tally(r, w, n):
+        return {"n": r + w + n, "right": r, "wrong": w, "none": n}
+    return {"printed": {"all": tally(right, wrong, none), "by_tag": {}}, "derived": tally(*derived),
+            "no_expiry": {"n": no_expiry, "claimed": claimed}, "lost": {}}
+
+
+def test_photo_outcomes_count_a_claim_as_wrong_and_keep_every_photo():
+    rows = m3.photo_outcomes(summary(5, 1, 2, derived=(1, 0, 1), no_expiry=3, claimed=1), "store-val")
+    assert len(rows) == 8 + 2 + 3 and all(r["set"] == "store-val" for r in rows)
+    got = {o: sum(r["outcome"] == o for r in rows) for o in ("right", "wrong", "none", None)}
+    assert got == {"right": 6, "wrong": 2, "none": 3, None: 2}
+
+
+def pipeline_record(sweep: dict) -> dict:
+    """{threshold: (no_strip summary, strip summary)} as a pipeline record's results."""
+    return {"results": {"no_strip": {str(t): a for t, (a, _) in sweep.items()},
+                        "strip": {str(t): b for t, (_, b) in sweep.items()}}}
+
+
+def test_r6_without_the_strip_then_r5_at_it_then_r6_again_with_the_strip():
+    # real-val: 100 photos, at most 2 wrong; B's store-val wrong reads: 2
+    real = {t: (summary(95, 1, 4), summary(95, 1, 4)) for t in (0.1, 0.2, 0.3)}
+    store = {0.1: (summary(25, 3, 2), summary(27, 3, 0)),        # over B's cap either way
+             0.2: (summary(24, 1, 5), summary(26, 2, 2)),        # the base: the strip adds 2 right, 1 wrong
+             0.3: (summary(22, 0, 8), summary(23, 0, 7))}
+    got = m3.operating_points({"real-val": pipeline_record(real), "store-val": pipeline_record(store)}, b_wrong=2)
+    assert got["R6"]["base"] == 0.2 and got["R5"]["at"] == 0.2
+    assert got["R5"]["strip"] is True and got["R5"]["added"] == {"right": 2, "wrong": 1}
+    assert got["R6"]["threshold"] == 0.2 and got["R6"]["strip"] is True and got["R6"]["swept"] == [0.1, 0.2, 0.3]
+
+
+def test_r5_drops_a_strip_that_adds_two_wrong_and_r6_stays_on_the_base():
+    real = {t: (summary(95, 1, 4), summary(95, 1, 4)) for t in (0.1, 0.2)}
+    store = {0.1: (summary(25, 1, 4), summary(28, 3, 0)),
+             0.2: (summary(24, 1, 5), summary(26, 1, 3))}
+    got = m3.operating_points({"real-val": pipeline_record(real), "store-val": pipeline_record(store)}, b_wrong=2)
+    assert got["R5"]["strip"] is False and got["R5"]["added"] == {"right": 3, "wrong": 2}
+    assert got["R6"]["threshold"] == got["R6"]["base"] == 0.1
+
+
+def test_no_threshold_within_both_caps_decides_nothing():
+    real = {0.1: (summary(90, 9, 1), summary(90, 9, 1))}
+    store = {0.1: (summary(25, 1, 4), summary(25, 1, 4))}
+    got = m3.operating_points({"real-val": pipeline_record(real), "store-val": pipeline_record(store)}, b_wrong=2)
+    assert got["R6"]["threshold"] is None and got["R5"]["strip"] is None
+
+
+def ctc_suites(name: str, reader: str, wrong_scores: list[float]) -> None:
+    """A finished CTC run whose real-val and store-val crop reads carry confidences."""
+    from bestbefore import runs
+    run_dir = runs.start_run(f"m3-{name}", {"reader": reader, "pad": 0.0})
+    runs.update_run(run_dir, result={"history": []}, export={"passed": True, "onnx": "/x/reader.onnx"})
+    conf = {"real-val": [[0.99, "right", True]] * 98 + [[s, "wrong", False] for s in wrong_scores],
+            "store-val": [[0.99, "right", True]] * 50 + [[0.6, "none", False], [0.2, None, False]]}
+    runs.write_json(run_dir / m3.SUITES_FILE, {"suites": {s: {"tally": {}, "confidences": c} for s, c in conf.items()}})
+
+
+def test_r4_for_every_configuration_from_its_records(m3_runs):
+    from bestbefore import runs
+    ctc_suites("ppocrv6-ft-s0", "ppocrv6", [0.3, 0.5, 0.7])     # 101 dates on real-val: 2 wrong allowed
+    for s in m3.R4_SETS:                                         # the VLM's crop arm: one record a suite
+        d = runs.start_run(f"m3-vlm-crops-crop-ft-{s}", {})
+        runs.update_run(d, ended="x", confidences=[[0.9, "right", True], [0.6, "wrong", False], [0.8, "wrong", False]])
+    old = runs.start_run("m3-vlm-val-untrained-grammar", {})     # S7b's: no confidences in its record
+    runs.update_run(old, results={s: {"expiry": {}} for s in m3.R4_SETS})
+    later = runs.start_run("m3-vlm-val-untrained-grammar-confidences", {"from": old.name})
+    runs.update_run(later, results={s: {"confidences": [[0.9, "right"], [0.7, "claimed"], [None, "null"]]}
+                                    for s in m3.R4_SETS})
+    got = m3.r4()
+    assert set(got) == {"ppocrv6-ft-s0", "vlm-crop-ft", "vlm-photo-untrained"}
+    assert got["ppocrv6-ft-s0"]["threshold"] == 0.5 and got["ppocrv6-ft-s0"]["dates"] == {"real-val": 101, "store-val": 51}
+    assert got["vlm-crop-ft"]["threshold"] == 0.8               # 3 dates a set: 1 wrong allowed
+    assert got["vlm-photo-untrained"]["threshold"] == 0.0 and got["vlm-photo-untrained"]["runs"] == [later.name]
+    assert got["vlm-photo-untrained"]["dates"] == {"real-val": 2, "store-val": 2}     # a claim counts, a null doesn't
+
+
+def test_r5_and_r6_per_detector_for_r3s_seed_0_at_its_r4(m3_runs, monkeypatch):
+    import json
+    from bestbefore import runs
+    monkeypatch.setattr(m3, "B_STORE_VAL_PATH", m3_runs / "m3-b-store-val.json")
+    decided = json.loads(m3.DECISIONS_PATH.read_text())
+    m3.DECISIONS_PATH.write_text(json.dumps({**decided, "R2": {"arm": "all"}, "R3": {"reader": "ppocrv6"}}))
+    ctc_suites("ppocrv6-ft-s0", "ppocrv6", [0.3, 0.5, 0.7])
+    t = m3.r4()["ppocrv6-ft-s0"]["threshold"]
+    sweep = {"real-val": {0.1: (summary(95, 1, 4), summary(95, 1, 4))},
+             "store-val": {0.1: (summary(24, 1, 5), summary(26, 1, 3))}}
+
+    made = iter(range(100))
+
+    def record(detector: str, set_name: str, **config):
+        """A pipeline record, each in its own second (start_run names folders by the second)."""
+        d = m3_runs / f"20261214-1200{next(made):02d}-m3-{m3.pipeline_name(detector, 'ppocrv6-ft-s0', set_name)}"
+        d.mkdir()
+        runs.write_json(d / "run.json", {"config": {"min_score": t, "strip": True, "limit": None, **config},
+                                         **pipeline_record(sweep[set_name])})
+    for s in m3.R4_SETS:
+        record(m3.M2B_DETECTOR, s)
+    assert "R6" not in m3.decisions()                            # B's count isn't in yet
+    m3.B_STORE_VAL_PATH.write_text(json.dumps({"wrong": 2}))
+    got = m3.decisions()
+    assert set(got["R6"]) == {m3.M2B_DETECTOR}                   # the stand-in hasn't run
+    assert got["R6"][m3.M2B_DETECTOR]["threshold"] == 0.1 and got["R5"][m3.M2B_DETECTOR]["strip"] is True
+    assert got["R6"][m3.M2B_DETECTOR]["reader"] == "ppocrv6-ft-s0" and got["R6"][m3.M2B_DETECTOR]["b_wrong"] == 2
+    # a smoke's records, or one read at another threshold, never decide
+    for s in m3.R4_SETS:
+        record(m3.STAND_IN, s, limit=5)
+        record(m3.STAND_IN, s, min_score=0.0)
+    assert m3.STAND_IN not in m3.decisions()["R6"]

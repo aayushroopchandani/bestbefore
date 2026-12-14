@@ -110,6 +110,17 @@
 #         model (float32) against both GGUFs: the photo arm on S7's 50 real-val
 #         photos, the crop arm on all 187 real-val crops read both ways.
 #         Owner-only: the adapters have seen store photos.
+#   e2e [all|ctc|vlm|smoke [N]]
+#         S12: real-val and store-val photos end to end (scripts/score_pipeline.py)
+#         with both detectors, decision 21's stand-in and M2b's (the owner's
+#         choice, 2026-12-14). Per detector and set: every CTC run (m3.CTC_CONFIGS)
+#         in one pass, the detector once a photo, each reader at its R4
+#         (m3.r4(), from the crop suites); then the VLM's crop arm, untrained and
+#         fine-tuned, a pass each, SERVERS servers (default 4) of the job's CPUs.
+#         Each answer kept before and after the strip (R5), every threshold of the
+#         sweep (R6). First (all, vlm), the untrained photo arm's confidences for
+#         its R4 (score_vlm.py confidences). `smoke N`: the first N photos of each
+#         set (default 5), every pass, to size the job. Per-photo rows owner-only.
 #
 #   cd ~/bestbefore && sbatch slurm/m3_cpu.sbatch crop-experiment
 #   cd ~/bestbefore && sbatch --cpus-per-task=4 --mem=8G --time=00:30:00 slurm/m3_cpu.sbatch store-crops
@@ -126,6 +137,8 @@
 #   cd ~/bestbefore && sbatch --cpus-per-task=8 --mem=48G --time=02:00:00 slurm/m3_cpu.sbatch vlm-ft photo
 #   cd ~/bestbefore && sbatch --cpus-per-task=8 --mem=32G --time=03:00:00 slurm/m3_cpu.sbatch vlm-val ft grammar
 #   cd ~/bestbefore && sbatch --cpus-per-task=16 --mem=48G --time=04:00:00 slurm/m3_cpu.sbatch vlm-crops crop-ft 4 real-val
+#   cd ~/bestbefore && sbatch --cpus-per-task=16 --mem=48G --time=01:00:00 slurm/m3_cpu.sbatch e2e smoke 5
+#   cd ~/bestbefore && sbatch --cpus-per-task=16 --mem=48G --time=06:00:00 slurm/m3_cpu.sbatch e2e all
 #SBATCH --job-name=m3-cpu
 #SBATCH --partition=short
 #SBATCH --cpus-per-task=24
@@ -397,8 +410,42 @@ vlm-ft)
     open=$(find "$RUN" -perm /077 | wc -l)
     echo "entries open to others in the run's folder: $open"
     ;;
+e2e)
+    umask 077                   # store photos' reads, answers and traces: owner-only (CLAUDE.md)
+    export OMP_WAIT_POLICY=PASSIVE              # torch (the detector) beside ONNX Runtime and llama.cpp
+    PART=${2:-all}
+    case "$PART" in all|ctc|vlm|smoke) ;; *) echo "e2e all, ctc, vlm or smoke [N]"; exit 2 ;; esac
+    LIMIT=()
+    [ "$PART" != smoke ] || LIMIT=(--limit "${3:-5}")
+    SERVERS=${SERVERS:-4}
+    READERS=()
+    for run in $($MAIN -c 'from bestbefore import m3; print(" ".join(m3.CTC_CONFIGS))'); do
+        READERS+=(--reader "run:$run")
+    done
+    if [ "$PART" = all ] || [ "$PART" = vlm ]; then
+        $MAIN scripts/score_vlm.py confidences --model untrained-grammar
+    fi
+    for det in $($MAIN -c 'from bestbefore import m3; print(" ".join(m3.DETECTORS))'); do
+        for set in real-val store-val; do
+            if [ "$PART" != vlm ]; then
+                echo "== $det $set: $((${#READERS[@]} / 2)) CTC readers, $(date '+%T')"
+                time $MAIN scripts/score_pipeline.py --detector "$det" --set "$set" "${READERS[@]}" --r4 \
+                    --threads "$SLURM_CPUS_PER_TASK" "${LIMIT[@]}"
+            fi
+            if [ "$PART" != ctc ]; then
+                for model in untrained crop-ft; do
+                    echo "== $det $set: the VLM's crop arm, $model, $(date '+%T')"
+                    time $MAIN scripts/score_pipeline.py --detector "$det" --set "$set" --reader "vlm:$(gguf "$model")" \
+                        --servers "$SERVERS" --threads "$SLURM_CPUS_PER_TASK" --r4 "${LIMIT[@]}"
+                done
+            fi
+        done
+    done
+    open=$(find "$(ck)"/m3/pipeline -perm /077 | wc -l)
+    echo "entries open to others under the pipeline's rows: $open"
+    ;;
 *)
-    echo "unknown task '${1:-}': one of env, crop-experiment, crops-smoke, crops, store-crops, visibility, smoke-crnn, ppocr-route, vlm-set, vlm-gguf, vlm-smoke, vlm-val, vlm-crop-smoke, vlm-s2, vlm-crops, vlm-ft"
+    echo "unknown task '${1:-}': one of env, crop-experiment, crops-smoke, crops, store-crops, visibility, smoke-crnn, ppocr-route, vlm-set, vlm-gguf, vlm-smoke, vlm-val, vlm-crop-smoke, vlm-s2, vlm-crops, vlm-ft, e2e"
     exit 2
     ;;
 esac

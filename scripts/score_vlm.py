@@ -704,6 +704,38 @@ def grammar_diff_cmd(args) -> None:
     print(f"changed answers in {held_dir / 'grammar-diff.json'}")
 
 
+def confidences_cmd(args) -> None:
+    """R4's input for a photo pass recorded before records kept it (S7b's
+    untrained, constrained: S12): its owner-only answers read again, each
+    answer's expiry confidence and score (`confidences`, as val keeps them
+    since S11), into a record of its own, m3-vlm-val-<model>-confidences:
+    counts and confidences, no key, no text. Each set's photos and truths
+    must be the ones val_photos gives now."""
+    found = None
+    for d in reversed(m3.run_dirs(f"vlm-val-{args.model}")):
+        rec = runs.read_json(d / "run.json")
+        if rec and all(s in (rec.get("results") or {}) for s in vlm.VAL_SETS):
+            found = d, rec
+            break
+    if found is None:
+        sys.exit(f"no finished run m3-vlm-val-{args.model}")
+    run_dir, rec = found
+    answers = Path(rec["answers"])
+    out = {}
+    for set_name in vlm.VAL_SETS:
+        rows = json.loads((answers / f"{set_name}.json").read_text())
+        photos = vlm.val_photos(set_name)
+        if [r["key"] for r in rows] != [p.key for p in photos] or any(
+                r["truth"] != (None if p.answer is None else p.answer.as_dict()) for r, p in zip(rows, photos)):
+            sys.exit(f"{set_name}: {run_dir.name} read other photos or truths than val_photos gives now")
+        out[set_name] = {"photos": len(rows), "confidences": confidences(rows, photos)}
+        print(f"{set_name}: {len(rows)} answers", flush=True)
+    record = runs.start_run(f"m3-vlm-val-{args.model}-confidences",
+                            {"from": run_dir.name, "code_sha256": runs.code_sha256(vlm, sys.modules[__name__])})
+    runs.update_run(record, results=out)
+    print(f"run record {record}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -734,6 +766,8 @@ def main() -> None:
     cc.add_argument("--crops", type=int, default=20)
     cc.add_argument("--hf", type=Path, required=True, help="an HF model folder, read in float32 on the CPU")
     cc.add_argument("--name", default="m3-vlm-crop-smoke-gguf")
+    cf = sub.add_parser("confidences")
+    cf.add_argument("--model", required=True, help="the photo pass, as vlm-val-<model>: untrained-grammar, ...")
     gd = sub.add_parser("grammar-diff")
     gd.add_argument("--free", required=True, help="the free answers' run record (S7's vlm-val)")
     gd.add_argument("--grammar", required=True, help="the constrained answers' run record")
@@ -752,7 +786,8 @@ def main() -> None:
     args = parser.parse_args()
     {"tensors": tensors_cmd, "compare": compare_cmd, "val": val_cmd, "one": one_cmd, "crop-speed": crop_speed_cmd,
      "crops": crops_cmd, "s2": s2_cmd, "crops-compare": crops_compare_cmd,
-     "crops-report": crops_report_cmd, "grammar-diff": grammar_diff_cmd}[args.command](args)
+     "crops-report": crops_report_cmd, "grammar-diff": grammar_diff_cmd,
+     "confidences": confidences_cmd}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
     python scripts/run_baseline.py --reader a --set real-test
     python scripts/run_baseline.py --reader b --set store
+    python scripts/run_baseline.py --reader b --set v3-val      # M3 S12: R6's cap with M0's v1-val
 
 Readers: a is RapidOCR + the date regex, b is Scanify's reader (run in
 Scanify's own venv).
@@ -33,7 +34,7 @@ from bestbefore.scoring import OUTCOMES, score, summarise
 from bestbefore.sets import load_set, runs_root
 
 READERS = {"a": rapidocr_regex, "b": scanify}
-SETS = ("real-test", "store")
+SETS = ("real-test", "store", "v3-val")
 
 
 def table(summary: dict) -> str:

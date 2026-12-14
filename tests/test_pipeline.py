@@ -272,7 +272,58 @@ def test_a_photo_is_read_once_and_answered_at_every_threshold(score_pipeline):
     assert row["answers"]["0.25"]["lost"] == "right" and row["answers"]["0.5"]["lost"] == "detector"
     assert row["answers"]["0.5"]["why"] == "mfg" and len(row["reads"]) == 2
     s = score_pipeline.summaries([row], (0.25, 0.5))
-    assert s["0.25"]["printed"]["all"]["right"] == 1 and s["0.5"]["lost"] == {"printed": {"detector": 1}}
+    assert s["strip"]["0.25"]["printed"]["all"]["right"] == 1 and s["strip"]["0.5"]["lost"] == {"printed": {"detector": 1}}
+    assert s["no_strip"] == s["strip"]                       # no shelf life on this photo: the strip read nothing
+    assert set(score_pipeline.summaries([row], (0.25,), strip=False)) == {"no_strip"}
+
+
+def test_each_answer_is_kept_before_and_after_the_strip(score_pipeline):
+    """R5's two sides from one pass: the rules' answer, then the strip's."""
+    image, (mfg, word, life) = paint([(MFG_DATE, 40), (EXP_WORD, 255), ((170, 130, 560, 150), 120)])
+    size = image.size
+    preds = [pred("date", mfg, 0.9, size), pred("due", word, 0.8, size)]
+    w, h = size
+    photo = score_pipeline.SetPhoto("store-val/v1-0002", "unused.jpg", "2025-06",
+                                    pipeline.Truth(parse_date("2026-11-21"), "derived", (), "clean"))
+    reader = fake_reader({40: "MFG 21/11/2024", 120: "BEST BEFORE 24 MONTHS FROM MFG"})
+    row = score_pipeline.score_photo(photo, image, preds, reader, 0.0, (0.5,), None, True)
+    a = row["answers"]["0.5"]
+    assert a["why"] == "derived" and a["score"] == "right" and a["lost"] == "right"
+    assert a["no_strip"]["expiry"] is None and a["no_strip"]["score"] == "none" and a["no_strip"]["lost"] == "derived"
+    s = score_pipeline.summaries([{**row, "how": "derived"}], (0.5,))
+    assert s["strip"]["0.5"]["derived"]["right"] == 1 and s["no_strip"]["0.5"]["derived"]["none"] == 1
+
+
+def test_each_reader_takes_its_own_r4_or_one_given(score_pipeline, monkeypatch):
+    from bestbefore import m3
+    monkeypatch.setattr(m3, "r4", lambda root=None: {"a": {"threshold": 0.4}, "b": {"threshold": 0.7}})
+    assert score_pipeline.min_scores(["a", "b"], True, None) == [0.4, 0.7]
+    assert score_pipeline.min_scores(["a"], False, 0.5) == [0.5]
+    assert score_pipeline.min_scores(["a", "b"], False, None) == [None, None]
+    for args in ((["a", "c"], True, None), (["a"], True, 0.5), (["a", "b"], False, 0.5)):
+        with pytest.raises(SystemExit):
+            score_pipeline.min_scores(*args)
+
+
+def test_m2bs_detector_also_sweeps_m2bs_own_threshold(score_pipeline, monkeypatch, tmp_path):
+    import json
+    from bestbefore import m2b
+    path = tmp_path / "m2b-decisions.json"
+    path.write_text(json.dumps({"R3": {"run": "n1280-ft-s0", "threshold": 0.1640664}}))
+    monkeypatch.setattr(m2b, "decisions_path", lambda root=None: path)
+    got = score_pipeline.default_thresholds("m2b-n1280-ft-s0")
+    assert got == tuple(sorted((*score_pipeline.THRESHOLDS, 0.1640664)))
+    assert score_pipeline.default_thresholds("m2-gen-rot-1280-s0") == score_pipeline.THRESHOLDS
+    assert score_pipeline.default_thresholds("m2b-s1280-s0") == score_pipeline.THRESHOLDS
+
+
+def test_a_reader_is_named_as_r4_names_it(score_pipeline, monkeypatch):
+    from bestbefore import m3
+    monkeypatch.setattr(m3, "finished_run", lambda name, root=None: None)
+    with pytest.raises(SystemExit, match="no finished run m3-crnn-all-s9"):
+        score_pipeline.make_reader("run:crnn-all-s9", 1, 1, [])
+    with pytest.raises(SystemExit, match="NAME is one of"):
+        score_pipeline.make_reader("vlm:photo-ft=a.gguf,b.gguf", 1, 1, [])
 
 
 def test_store_photos_take_their_truth_from_the_frozen_labels(score_pipeline, tmp_path, monkeypatch):
