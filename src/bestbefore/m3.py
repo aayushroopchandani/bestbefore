@@ -280,17 +280,21 @@ def detector_threshold(rows: Mapping[float, Sequence[dict]], b_wrong: int,
     most right reads on store-val (the owner's reading, 2026-12-11: the
     store judges, real-val only caps wrong reads) whose wrong reads are at
     most B's on store-val (`b_wrong`: M0's reads on v1-val, S12's on
-    v3-val) and at most cap x photos on real-val; a tie goes to the higher
-    threshold (fewer boxes to read). None if no threshold keeps within
-    both. Run again with M2b's detector before the final test."""
+    v3-val) and at most cap x photos on real-val. A tie in right reads goes
+    to fewer wrong reads on store-val, then on real-val, then to the higher
+    threshold (fewer boxes to read): the owner's tie rule of 2026-12-14,
+    after S12's sweep showed higher thresholds dropping the boxes that mark
+    a manufacture date, which the rules then took for the expiry. None if
+    no threshold keeps within both. Run again with M2b's detector before
+    the final test."""
     ok = []
     for t, photos in rows.items():
         def count(name: str, outcome: str) -> int:
             return sum(p["set"] == name and p["outcome"] == outcome for p in photos)
         real = sum(p["set"] == GUARD_SET for p in photos)
         if count(STORE_SET, "wrong") <= b_wrong and count(GUARD_SET, "wrong") <= cap * real:
-            ok.append((count(STORE_SET, "right"), t))
-    return max(ok)[1] if ok else None
+            ok.append((count(STORE_SET, "right"), -count(STORE_SET, "wrong"), -count(GUARD_SET, "wrong"), t))
+    return max(ok)[-1] if ok else None
 
 
 # --- The chain's GPU smokes: what passing means (S9) ----------------------------------------------

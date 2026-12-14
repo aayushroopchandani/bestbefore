@@ -194,7 +194,7 @@ def test_r5_the_strip_stays_if_it_adds_more_right_than_wrong_and_at_most_one_wro
     assert m3.adopt_strip(before, photos(21, 1, 12))
 
 
-def test_r6_the_most_right_store_reads_within_both_caps_a_tie_to_the_higher_threshold():
+def test_r6_the_most_right_store_reads_within_both_caps():
     # B's wrong reads on store-val: 2; real-val: 100 photos, at most 2 wrong
     rows = {0.01: photos(30, 3, 1) + photos(95, 2, 3, "real-val"),         # store-val over B's
             0.05: photos(29, 2, 3) + photos(94, 3, 3, "real-val"),         # real-val over its cap
@@ -203,6 +203,22 @@ def test_r6_the_most_right_store_reads_within_both_caps_a_tie_to_the_higher_thre
             0.3: photos(27, 0, 7) + photos(99, 0, 1, "real-val")}          # the most right over both, 27 on store
     assert m3.detector_threshold(rows, b_wrong=2) == 0.2
     assert m3.detector_threshold({0.1: photos(1, 9, 0)}, b_wrong=2) is None
+
+
+def test_r6_a_tie_in_right_reads_goes_to_fewer_wrong_reads_then_the_higher_threshold():
+    # the owner's tie rule (2026-12-14): store-val's wrong reads, then
+    # real-val's, then the higher threshold; real-val's right reads never
+    store = {0.4: photos(24, 0, 6) + photos(154, 2, 2, "real-val"),
+             0.5: photos(24, 1, 5) + photos(153, 3, 2, "real-val"),
+             0.6: photos(24, 0, 6) + photos(153, 3, 2, "real-val"),
+             0.7: photos(24, 1, 5) + photos(153, 3, 2, "real-val"),
+             0.8: photos(22, 2, 6) + photos(153, 3, 2, "real-val")}
+    assert m3.detector_threshold(store, b_wrong=2) == 0.4     # S12's sweep, M2b: real-val breaks 0.4 and 0.6
+    del store[0.4]
+    assert m3.detector_threshold(store, b_wrong=2) == 0.6     # fewer store-val wrong beats the higher threshold
+    tied = {0.3: photos(24, 0, 6) + photos(150, 2, 6, "real-val"),
+            0.5: photos(24, 0, 6) + photos(140, 2, 16, "real-val")}
+    assert m3.detector_threshold(tied, b_wrong=2) == 0.5      # all equal: the higher threshold
 
 
 def test_r6_real_vals_right_reads_never_choose():
