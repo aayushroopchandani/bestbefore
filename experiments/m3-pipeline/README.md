@@ -1,7 +1,8 @@
-# M3 / S8: roles, the expiry and the shelf-life strip
+# M3 / S8 and S12: roles, the strip, and the pipeline end to end
 
-S12 adds the pipeline's operating points (R4 to R6) here. This part is
-S8's: the rules on the store's **training** photos (v1-train, v3-train)
+Two parts. [S12](#s12-the-pipeline-end-to-end-on-validation), at the end,
+puts the pipeline through the validation photos and sets its operating
+points (R4 to R6). The first part is S8's: the rules on the store's **training** photos (v1-train, v3-train)
 only. v1-val and v3-val are counted, never looked into; store set v2 is
 never touched.
 
@@ -225,3 +226,350 @@ The rules on real reads and detector boxes (S12: the pipeline on
 store-val and real-val); the strip on real reads (each read here is an
 estimate from S4's phrase boxes, characters taken as evenly spread on one
 line); any validation photo; store set v2.
+
+---
+
+## S12: the pipeline end to end on validation
+
+### Question
+
+With the detector's boxes and real reads, how many validation photos does
+the pipeline read right, and where is each of the rest lost? At which
+settings: each reader's confidence threshold (R4), whether the shelf-life
+strip stays (R5), and the detector's threshold (R6), with no more wrong
+reads than baseline B. And does one VLM read more through the pipeline
+(its crop arm on the detector's boxes) or on its own (its photo arm on the
+whole photo)?
+
+### Method
+
+- **One CPU job**, `slurm/m3_cpu.sbatch e2e all` (job 74901, 16 CPUs of
+  `cn1`, commit `2cd9a6e`), sized by a 5-photo smoke (job 74900). For each
+  detector and set it runs `scripts/score_pipeline.py`: real-val (165
+  photos) and store-val (39: v1-val's 34, v3-val's 5). **Both detectors**,
+  the owner's choice: M2's stand-in (`gen-rot-1280` seed 0), as the plan
+  wrote S12, and M2b's chosen `n1280-ft-s0`, whose R6 S13 uses. The
+  detector runs once a photo at confidence 0.001. Every reader then reads
+  the same boxes: the 13 CTC runs through ONNX Runtime (CRNN `exp`,
+  `exp+gen` and `all`, PP-OCRv6 fine-tuned, 3 seeds each, and PP-OCRv6 off
+  the shelf), and the VLM's crop arm, untrained and fine-tuned (Q8_0, 4
+  llama-servers of 4 threads). The detector thresholds run from 0.01 to
+  0.5, plus M2b's own 0.1641 with its detector, each with the strip and
+  without it.
+- **R4 comes from the crop suites, not the pipeline** (`m3.r4`). Its
+  inputs are the hand-drawn boxes of real-val and store-val that S10 and
+  S11 scored, each read's confidence in its record. So R4 is set on known
+  text, as the rule was written, and one threshold per reader serves both
+  detectors. The photo arm's constrained answers get theirs from their own
+  records (`score_vlm.py confidences` adds the untrained arm's).
+- **R5 and R6 in one order** (`m3.operating_points`; the plan left it
+  open, since each needs the other's answer). R6 without the strip gives a
+  base threshold. R5 judges the strip at that threshold on store-val. R6
+  then runs again on the version R5 keeps. R3's reader decides,
+  PP-OCRv6 fine-tuned seed 0 (the owner's choice); seeds 1 and 2 are shown
+  beside it and decide nothing.
+- **A photo's outcome**: its printed or derived expiry is right, wrong or
+  none. On a photo with no expiry in frame (`other-face` among them), a
+  claimed date counts as wrong. **B's cap** (`b_store_val.py`): M0's reads
+  on v1-val plus S12's on v3-val's 5 photos (laptop, Scanify's venv).
+  Wrong reads and claims add up to 2.
+- **Understanding** (`understanding.py`, run on the cluster, since it
+  reads the per-photo rows): photo by photo, the pipeline with the VLM's
+  crop arm, at R6's threshold and R5's choice of strip, against the photo
+  arm constrained at its R4. It is run once for the untrained VLM and once
+  for the fine-tuned one.
+- `summarise.py` rebuilds every table below from the records and checks
+  R4 to R6 against `m3-decisions.json`. Counts only: per-photo rows stay
+  owner-only on the cluster.
+
+### Results
+
+<!-- results:start -->
+### R4
+
+**R4**, each reader configuration's confidence threshold: the lowest at which, on real-val and on store-val each, wrong reads kept are at most max(1, 2% of the set's dates). A CTC run and the VLM's crop arm on the sets' crop suites (every date box drawn by hand, its text known), the photo arm on its constrained answers (a date claimed where none is in view counted wrong). No detector takes part, so one threshold serves both.
+
+| Configuration | R4 | real-val dates | no threshold | at R4 | store-val dates | no threshold | at R4 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `crnn-exp-s0` | 0.5743 | 183 | 181 / 2 / 0 | 181 / 2 / 0 | 60 | 54 / 3 / 3 | 54 / 1 / 5 |
+| `crnn-exp-s1` | 0.674 | 183 | 178 / 3 / 2 | 177 / 3 / 3 | 60 | 56 / 3 / 1 | 55 / 1 / 4 |
+| `crnn-exp-s2` | 0 | 183 | 178 / 3 / 2 | 178 / 3 / 2 | 60 | 58 / 1 / 1 | 58 / 1 / 1 |
+| `crnn-exp+gen-s0` | 0 | 183 | 179 / 2 / 2 | 179 / 2 / 2 | 60 | 58 / 0 / 2 | 58 / 0 / 2 |
+| `crnn-exp+gen-s1` | 0 | 183 | 177 / 3 / 3 | 177 / 3 / 3 | 60 | 57 / 0 / 3 | 57 / 0 / 3 |
+| `crnn-exp+gen-s2` | 0.574 | 183 | 177 / 5 / 1 | 177 / 3 / 3 | 60 | 58 / 0 / 2 | 57 / 0 / 3 |
+| `crnn-all-s0` | 0.5917 | 183 | 177 / 4 / 2 | 176 / 3 / 4 | 60 | 59 / 0 / 1 | 58 / 0 / 2 |
+| `crnn-all-s1` | 0.7412 | 183 | 177 / 5 / 1 | 177 / 3 / 3 | 60 | 60 / 0 / 0 | 59 / 0 / 1 |
+| `crnn-all-s2` | 0 | 183 | 178 / 3 / 2 | 178 / 3 / 2 | 60 | 60 / 0 / 0 | 60 / 0 / 0 |
+| `ppocrv6-ft-s0` | 0 | 183 | 179 / 3 / 1 | 179 / 3 / 1 | 60 | 60 / 0 / 0 | 60 / 0 / 0 |
+| `ppocrv6-ft-s1` | 0 | 183 | 179 / 1 / 3 | 179 / 1 / 3 | 60 | 60 / 0 / 0 | 60 / 0 / 0 |
+| `ppocrv6-ft-s2` | 0 | 183 | 179 / 3 / 1 | 179 / 3 / 1 | 60 | 60 / 0 / 0 | 60 / 0 / 0 |
+| `ppocrv6-off` | 0.5114 | 183 | 175 / 5 / 3 | 172 / 3 / 8 | 60 | 58 / 0 / 2 | 57 / 0 / 3 |
+| `vlm-crop-untrained` | 0.834 | 183 | 166 / 11 / 6 | 157 / 3 / 23 | 60 | 58 / 1 / 1 | 58 / 0 / 2 |
+| `vlm-crop-ft` | 0.6537 | 183 | 170 / 13 / 0 | 167 / 3 / 13 | 60 | 59 / 1 / 0 | 58 / 1 / 1 |
+| `vlm-photo-untrained` | 0.9667 | 158 | 140 / 18 / 0 | 103 / 3 / 52 | 32 | 13 / 19 / 0 | 5 / 1 / 26 |
+| `vlm-photo-ft` | 0.621 | 158 | 151 / 6 / 1 | 151 / 3 / 4 | 30 | 27 / 3 / 0 | 26 / 0 / 4 |
+
+**B on store-val** (R6's cap): v1-val 20 / 2 / 3 of 25 scored, 0 of 4 without an expiry claimed (M0, `20261021-212627-baseline-b-store`); v3-val 4 / 0 / 1 of 5, 0 of 0 claimed (S12, `20261214-182449-baseline-b-v3-val`): **2 wrong reads**.
+
+### M2's stand-in, `gen-rot-1280` seed 0
+
+R6's sweep for R3's reader, seed 0:
+
+`ppocrv6-ft-s0` at its R4 (0), right / wrong / none by photo (a date claimed where no expiry is in frame counted wrong); caps: store-val wrong at most B's 2, real-val at most 3.2 (2% of 158 photos).
+
+| Threshold | store-val, no strip | real-val, no strip | within caps | store-val, strip | real-val, strip | within caps |  |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0.01 | 18 / 3 / 9 | 148 / 5 / 5 | no | 18 / 3 / 9 | 148 / 5 / 5 | no |  |
+| 0.02 | 17 / 4 / 9 | 152 / 3 / 3 | no | 17 / 4 / 9 | 152 / 3 / 3 | no |  |
+| 0.05 | 17 / 3 / 10 | 153 / 2 / 3 | no | 17 / 3 / 10 | 153 / 2 / 3 | no |  |
+| 0.1 | 13 / 4 / 13 | 153 / 2 / 3 | no | 13 / 4 / 13 | 153 / 2 / 3 | no |  |
+| 0.15 | 13 / 4 / 13 | 153 / 2 / 3 | no | 13 / 4 / 13 | 153 / 2 / 3 | no |  |
+| 0.2 | 12 / 4 / 14 | 153 / 2 / 3 | no | 12 / 4 / 14 | 153 / 2 / 3 | no |  |
+| 0.25 | 11 / 4 / 15 | 153 / 2 / 3 | no | 11 / 4 / 15 | 153 / 2 / 3 | no |  |
+| 0.3 | 11 / 4 / 15 | 153 / 2 / 3 | no | 11 / 4 / 15 | 153 / 2 / 3 | no |  |
+| 0.4 | 11 / 4 / 15 | 153 / 2 / 3 | no | 11 / 4 / 15 | 153 / 2 / 3 | no |  |
+| 0.5 | 11 / 4 / 15 | 153 / 2 / 3 | no | 11 / 4 / 15 | 153 / 2 / 3 | no |  |
+
+**No threshold keeps within both caps without the strip: R5 and R6 undecided.**
+
+Seed 1, deciding nothing: R6 would be none (base none, strip dropped).
+
+Seed 2, deciding nothing: R6 would be none (base none, strip dropped).
+
+### M2b's `n1280-ft-s0`
+
+R6's sweep for R3's reader, seed 0:
+
+`ppocrv6-ft-s0` at its R4 (0), right / wrong / none by photo (a date claimed where no expiry is in frame counted wrong); caps: store-val wrong at most B's 2, real-val at most 3.2 (2% of 158 photos).
+
+| Threshold | store-val, no strip | real-val, no strip | within caps | store-val, strip | real-val, strip | within caps |  |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0.01 | 20 / 1 / 9 | 150 / 3 / 5 | yes | 20 / 1 / 9 | 150 / 3 / 5 | yes |  |
+| 0.02 | 21 / 1 / 8 | 151 / 2 / 5 | yes | 21 / 1 / 8 | 151 / 2 / 5 | yes |  |
+| 0.05 | 23 / 1 / 6 | 152 / 1 / 5 | yes | 23 / 1 / 6 | 152 / 1 / 5 | yes |  |
+| 0.1 | 24 / 1 / 5 | 152 / 1 / 5 | yes | 24 / 1 / 5 | 152 / 1 / 5 | yes |  |
+| 0.15 | 24 / 1 / 5 | 152 / 1 / 5 | yes | 24 / 1 / 5 | 152 / 1 / 5 | yes |  |
+| 0.1641 | 24 / 1 / 5 | 152 / 1 / 5 | yes | 24 / 1 / 5 | 152 / 1 / 5 | yes |  |
+| 0.2 | 24 / 1 / 5 | 153 / 1 / 4 | yes | 24 / 1 / 5 | 153 / 1 / 4 | yes |  |
+| 0.25 | 23 / 1 / 6 | 154 / 1 / 3 | yes | 23 / 1 / 6 | 154 / 1 / 3 | yes |  |
+| 0.3 | 23 / 0 / 7 | 154 / 2 / 2 | yes | 23 / 0 / 7 | 154 / 2 / 2 | yes |  |
+| 0.4 | 24 / 0 / 6 | 154 / 2 / 2 | yes | 24 / 0 / 6 | 154 / 2 / 2 | yes |  |
+| 0.5 | 24 / 1 / 5 | 153 / 3 / 2 | yes | 24 / 1 / 5 | 153 / 3 / 2 | yes | base, **R6** |
+
+**R6 without the strip: 0.5. R5 at it** on store-val: without the strip 24 / 1 / 5, with it 24 / 1 / 5: +0 right, +0 wrong, so the strip **goes**. **R6: 0.5** (the base).
+
+Seed 1, deciding nothing: R6 would be 0.5 (base 0.5, strip dropped).
+
+Seed 2, deciding nothing: R6 would be 0.1641 (base 0.1641, strip dropped).
+
+Every reader at R6's threshold (0.5), strip off, each at its R4, right / wrong / none:
+
+| Reader | R4 | real-val printed | derived | no expiry: claimed | store-val printed | derived | no expiry: claimed | read s a photo (store-val) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `crnn-exp-s0` | 0.5743 | 151 / 3 / 3 | 0 / 0 / 0 | 1 of 1 | 21 / 2 / 6 | 0 / 0 / 1 | 0 of 4 | 0.27 |
+| `crnn-exp-s1` | 0.674 | 148 / 5 / 4 | 0 / 0 / 0 | 1 of 1 | 21 / 2 / 6 | 0 / 0 / 1 | 0 of 4 | 0.33 |
+| `crnn-exp-s2` | 0 | 147 / 7 / 3 | 0 / 0 / 0 | 1 of 1 | 22 / 2 / 5 | 0 / 0 / 1 | 0 of 4 | 0.42 |
+| `crnn-exp+gen-s0` | 0 | 148 / 6 / 3 | 0 / 0 / 0 | 1 of 1 | 23 / 2 / 4 | 0 / 0 / 1 | 0 of 4 | 0.46 |
+| `crnn-exp+gen-s1` | 0 | 146 / 6 / 5 | 0 / 0 / 0 | 1 of 1 | 24 / 1 / 4 | 0 / 0 / 1 | 0 of 4 | 0.50 |
+| `crnn-exp+gen-s2` | 0.574 | 150 / 3 / 4 | 0 / 0 / 0 | 1 of 1 | 19 / 3 / 7 | 0 / 0 / 1 | 0 of 4 | 0.50 |
+| `crnn-all-s0` | 0.5917 | 147 / 4 / 6 | 0 / 0 / 0 | 1 of 1 | 23 / 2 / 4 | 0 / 0 / 1 | 0 of 4 | 0.51 |
+| `crnn-all-s1` | 0.7412 | 148 / 4 / 5 | 0 / 0 / 0 | 1 of 1 | 22 / 1 / 6 | 0 / 0 / 1 | 0 of 4 | 0.48 |
+| `crnn-all-s2` | 0 | 149 / 5 / 3 | 0 / 0 / 0 | 1 of 1 | 23 / 2 / 4 | 0 / 0 / 1 | 0 of 4 | 0.55 |
+| `ppocrv6-ft-s0` | 0 | 153 / 2 / 2 | 0 / 0 / 0 | 1 of 1 | 24 / 1 / 4 | 0 / 0 / 1 | 0 of 4 | 0.65 |
+| `ppocrv6-ft-s1` | 0 | 153 / 2 / 2 | 0 / 0 / 0 | 1 of 1 | 24 / 1 / 4 | 0 / 0 / 1 | 0 of 4 | 0.61 |
+| `ppocrv6-ft-s2` | 0 | 151 / 4 / 2 | 0 / 0 / 0 | 1 of 1 | 24 / 1 / 4 | 0 / 0 / 1 | 0 of 4 | 0.57 |
+| `ppocrv6-off` | 0.5114 | 144 / 4 / 9 | 0 / 0 / 0 | 1 of 1 | 24 / 1 / 4 | 0 / 0 / 1 | 0 of 4 | 0.59 |
+| `vlm-crop-untrained` | 0.834 | 136 / 4 / 17 | 0 / 0 / 0 | 1 of 1 | 23 / 1 / 5 | 0 / 0 / 1 | 0 of 4 | 7.90 |
+| `vlm-crop-ft` | 0.6537 | 141 / 6 / 10 | 0 / 0 / 0 | 1 of 1 | 24 / 1 / 4 | 0 / 0 / 1 | 0 of 4 | 7.26 |
+
+Where printed expiries were lost (the first stage that failed each):
+
+| Reader | Set | detector | reader | role | right |
+|---|---|---:|---:|---:|---:|
+| `crnn-exp-s0` | real-val | 1 | 4 | 1 | 151 |
+| `crnn-exp-s0` | store-val | 5 | 3 | 0 | 21 |
+| `crnn-exp-s1` | real-val | 1 | 7 | 1 | 148 |
+| `crnn-exp-s1` | store-val | 5 | 3 | 0 | 21 |
+| `crnn-exp-s2` | real-val | 1 | 8 | 1 | 147 |
+| `crnn-exp-s2` | store-val | 5 | 2 | 0 | 22 |
+| `crnn-exp+gen-s0` | real-val | 1 | 7 | 1 | 148 |
+| `crnn-exp+gen-s0` | store-val | 5 | 1 | 0 | 23 |
+| `crnn-exp+gen-s1` | real-val | 1 | 9 | 1 | 146 |
+| `crnn-exp+gen-s1` | store-val | 5 | 0 | 0 | 24 |
+| `crnn-exp+gen-s2` | real-val | 1 | 5 | 1 | 150 |
+| `crnn-exp+gen-s2` | store-val | 5 | 5 | 0 | 19 |
+| `crnn-all-s0` | real-val | 1 | 8 | 1 | 147 |
+| `crnn-all-s0` | store-val | 5 | 1 | 0 | 23 |
+| `crnn-all-s1` | real-val | 1 | 7 | 1 | 148 |
+| `crnn-all-s1` | store-val | 5 | 2 | 0 | 22 |
+| `crnn-all-s2` | real-val | 1 | 6 | 1 | 149 |
+| `crnn-all-s2` | store-val | 5 | 1 | 0 | 23 |
+| `ppocrv6-ft-s0` | real-val | 1 | 2 | 1 | 153 |
+| `ppocrv6-ft-s0` | store-val | 5 | 0 | 0 | 24 |
+| `ppocrv6-ft-s1` | real-val | 1 | 2 | 1 | 153 |
+| `ppocrv6-ft-s1` | store-val | 5 | 0 | 0 | 24 |
+| `ppocrv6-ft-s2` | real-val | 1 | 4 | 1 | 151 |
+| `ppocrv6-ft-s2` | store-val | 5 | 0 | 0 | 24 |
+| `ppocrv6-off` | real-val | 1 | 11 | 1 | 144 |
+| `ppocrv6-off` | store-val | 5 | 0 | 0 | 24 |
+| `vlm-crop-untrained` | real-val | 1 | 19 | 1 | 136 |
+| `vlm-crop-untrained` | store-val | 5 | 1 | 0 | 23 |
+| `vlm-crop-ft` | real-val | 1 | 14 | 1 | 141 |
+| `vlm-crop-ft` | store-val | 5 | 0 | 0 | 24 |
+
+store-val's printed expiries by tag, right / wrong / none:
+
+| Reader | clean | dot-matrix | sideways | small-print |
+|---|---:|---:|---:|---:|
+| `crnn-exp-s0` | 9 / 0 / 4 | 3 / 0 / 0 | 4 / 1 / 1 | 5 / 1 / 1 |
+| `crnn-exp-s1` | 9 / 0 / 4 | 3 / 0 / 0 | 4 / 1 / 1 | 5 / 1 / 1 |
+| `crnn-exp-s2` | 9 / 1 / 3 | 3 / 0 / 0 | 4 / 1 / 1 | 6 / 0 / 1 |
+| `crnn-exp+gen-s0` | 11 / 0 / 2 | 3 / 0 / 0 | 4 / 1 / 1 | 5 / 1 / 1 |
+| `crnn-exp+gen-s1` | 11 / 0 / 2 | 3 / 0 / 0 | 4 / 1 / 1 | 6 / 0 / 1 |
+| `crnn-exp+gen-s2` | 10 / 0 / 3 | 3 / 0 / 0 | 2 / 2 / 2 | 4 / 1 / 2 |
+| `crnn-all-s0` | 11 / 0 / 2 | 3 / 0 / 0 | 4 / 1 / 1 | 5 / 1 / 1 |
+| `crnn-all-s1` | 11 / 0 / 2 | 3 / 0 / 0 | 3 / 1 / 2 | 5 / 0 / 2 |
+| `crnn-all-s2` | 11 / 0 / 2 | 3 / 0 / 0 | 4 / 1 / 1 | 5 / 1 / 1 |
+| `ppocrv6-ft-s0` | 11 / 0 / 2 | 3 / 0 / 0 | 4 / 1 / 1 | 6 / 0 / 1 |
+| `ppocrv6-ft-s1` | 11 / 0 / 2 | 3 / 0 / 0 | 4 / 1 / 1 | 6 / 0 / 1 |
+| `ppocrv6-ft-s2` | 11 / 0 / 2 | 3 / 0 / 0 | 4 / 1 / 1 | 6 / 0 / 1 |
+| `ppocrv6-off` | 11 / 0 / 2 | 3 / 0 / 0 | 4 / 1 / 1 | 6 / 0 / 1 |
+| `vlm-crop-untrained` | 11 / 0 / 2 | 2 / 0 / 1 | 4 / 1 / 1 | 6 / 0 / 1 |
+| `vlm-crop-ft` | 11 / 0 / 2 | 3 / 0 / 0 | 4 / 1 / 1 | 6 / 0 / 1 |
+
+Reading against understanding (decision 23, table 2) with M2b's `n1280-ft-s0` at 0.5, strip off: the pipeline with the VLM's crop arm against its photo arm (constrained), each at its R4, photo by photo; the pipeline right, the photo arm right. For a claim, whether a date was claimed.
+
+| Model | Set | Expiries | Photos | both | only the pipeline | only the photo arm | neither |
+|---|---|---|---:|---:|---:|---:|---:|
+| untrained | real-val | printed | 157 | 93 | 43 | 10 | 11 |
+| untrained | real-val | no expiry in frame: claimed | 1 | 1 | 0 | 0 | 0 |
+| untrained | store-val | printed | 29 | 5 | 18 | 0 | 6 |
+| untrained | store-val | printed, clean | 13 | 2 | 9 | 0 | 2 |
+| untrained | store-val | printed, dot-matrix | 3 | 1 | 1 | 0 | 1 |
+| untrained | store-val | printed, sideways | 6 | 0 | 4 | 0 | 2 |
+| untrained | store-val | printed, small-print | 7 | 2 | 4 | 0 | 1 |
+| untrained | store-val | derived | 1 | 0 | 0 | 0 | 1 |
+| untrained | store-val | no expiry in frame: claimed | 4 | 0 | 0 | 0 | 4 |
+| fine-tuned | real-val | printed | 157 | 138 | 3 | 13 | 3 |
+| fine-tuned | real-val | no expiry in frame: claimed | 1 | 1 | 0 | 0 | 0 |
+| fine-tuned | store-val | printed | 29 | 21 | 3 | 4 | 1 |
+| fine-tuned | store-val | printed, clean | 13 | 10 | 1 | 2 | 0 |
+| fine-tuned | store-val | printed, dot-matrix | 3 | 2 | 1 | 0 | 0 |
+| fine-tuned | store-val | printed, sideways | 6 | 3 | 1 | 1 | 1 |
+| fine-tuned | store-val | printed, small-print | 7 | 6 | 0 | 1 | 0 |
+| fine-tuned | store-val | derived | 1 | 0 | 0 | 1 | 0 |
+| fine-tuned | store-val | no expiry in frame: claimed | 4 | 0 | 0 | 0 | 4 |
+
+Each disagreement on printed expiries: where the pipeline lost it, and the photo arm's answer:
+
+| Model | Set | Which | Pipeline lost at | Photo arm |
+|---|---|---|---|---|
+| untrained | real-val | only pipeline | right 43 | none 41, wrong 2 |
+| untrained | real-val | only photo | reader 10 | right 10 |
+| untrained | real-val | neither | detector 1, reader 9, role 1 | none 11 |
+| untrained | store-val | only pipeline | right 18 | none 17, wrong 1 |
+| untrained | store-val | neither | detector 5, reader 1 | none 6 |
+| fine-tuned | real-val | only pipeline | right 3 | none 3 |
+| fine-tuned | real-val | only photo | reader 13 | right 13 |
+| fine-tuned | real-val | neither | detector 1, reader 1, role 1 | none 1, wrong 2 |
+| fine-tuned | store-val | only pipeline | right 3 | none 3 |
+| fine-tuned | store-val | only photo | detector 4 | right 4 |
+| fine-tuned | store-val | neither | detector 1 | none 1 |
+
+### The photo arm
+
+The VLM's photo arm on the same photos (no detector, no rules; its own records), its expiry right / wrong / none, with the dates it claimed where none is in frame; at R4 a claim counts wrong:
+
+| Photo arm | real-val | claimed | store-val | claimed | R4 | real-val at R4 | store-val at R4 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| untrained, free (S7) | 124 / 9 / 24 | 1 | 10 / 9 / 11 | 1 | — | — | — |
+| untrained, constrained (S7b) | 140 / 17 / 0 | 1 | 13 / 17 / 0 | 2 | 0.9667 | 103 / 3 / 52 | 5 / 1 / 26 |
+| fine-tuned, free (S11) | 151 / 5 / 1 | 1 | 27 / 3 / 0 | 0 | — | — | — |
+| fine-tuned, constrained (S11) | 151 / 5 / 1 | 1 | 27 / 3 / 0 | 0 | 0.621 | 151 / 3 / 4 | 26 / 0 / 4 |
+<!-- results:end -->
+
+### What it shows
+
+- **M2b's detector is what makes the pipeline work on store photos.**
+  With M2's stand-in, store-val keeps 3 or 4 wrong reads at every
+  threshold, over B's 2, so R5 and R6 have no answer. The stand-in doesn't
+  find 9 to 18 of store-val's 29 printed expiries (0.01 to 0.5). M2b's
+  `n1280-ft-s0` finds all 29 up to 0.1641 and misses 5 at 0.5, with 0 or 1
+  wrong read at every threshold.
+- **At R6 (0.5), R3's reader reads store-val 24 / 1 / 5, B 24 / 2 / 4** on
+  the same 34 photos (B: M0's reads of v1-val, S12's of v3-val). Real-val:
+  153 / 3 / 2, its 3 wrong counting the one photo with no expiry, where
+  every reader and both photo arms claim a date. This is validation, not a
+  test: R6 was chosen on these counts, and store set v2 judges (S13).
+- **The threshold trades the detector's losses for the rules'.** With M2b,
+  store-val's right reads stay at 24 from 0.1 to 0.5. Below 0.5 every
+  printed expiry is found, but some are lost to the roles: 9 at 0.01, 4 at
+  0.1641, 0 at 0.5. Extra low-scoring boxes pull the rules to another date
+  or a veto. At 0.5 nothing is lost to the roles, and 5 expiries aren't
+  found. The tie rule takes the highest of the tied thresholds, 0.5. Yet
+  0.4 reads as many right on store-val, with one fewer wrong on each set
+  (store-val 0, real-val 2) and one more right on real-val (154).
+- **R6 sits on the sweep's top edge.** Nothing above 0.5 was swept, so
+  whether a higher threshold would tie isn't known.
+- **The strip adds nothing on validation.** With either detector, at every
+  threshold, both sets count the same with the strip and without it.
+  Real-val has no derived expiry, and store-val has one. With M2b at 0.5
+  no read holds a date there, so the strip has no manufacture date to
+  count from and isn't cut. At 0.05 the date is read, with no role and
+  before the photo's month; two strips are read and neither gives an
+  expiry. With the stand-in no read holds a date at any threshold. R5
+  drops the strip on that one photo.
+- **The readers at R6 (M2b, 0.5):**
+  - **PP-OCRv6 reads store-val alike** whatever the training: every seed
+    fine-tuned and the off-the-shelf model all read 24 / 1 / 4 printed.
+    The CRNN's nine runs read 19 to 24 right with 1 to 3 wrong.
+  - **On real-val, PP-OCRv6 fine-tuned is the best:** seeds 0 and 1 read
+    153 / 2 / 2 printed. The CRNN reads 146 to 151 right with 3 to 7
+    wrong. PP-OCRv6 off the shelf reads 144 / 4 / 9: its R4 (0.5114) turns
+    reads into none.
+  - **The VLM's crop arm reads no better and costs far more.** Untrained
+    it reads real-val 136 / 4 / 17 and store-val 23 / 1 / 5; fine-tuned
+    141 / 6 / 10 and 24 / 1 / 4. It takes 7.3 to 7.9 s a store-val photo
+    (4 llama-servers of 4 threads), the CTC readers 0.3 to 0.65 s (16
+    threads, `cn1`).
+- **Understanding (table 2), the fine-tuned VLM:**
+  - **On store-val's printed expiries,** both the pipeline and the photo
+    arm are right on 21, only the pipeline on 3, only the photo arm on 4,
+    neither on 1. The photo arm's 4 are all expiries the detector missed
+    at 0.5; on the pipeline's 3 the photo arm answered none.
+  - **On real-val,** the photo arm is right where the crop arm misreads
+    (13 photos), and the pipeline right on 3 the photo arm leaves none.
+  - **On its own, the photo arm reads more of store-val right**, at its R4
+    (0.621): 26 / 0 / 4, the derived expiry among the 26, against the
+    pipeline's 24 / 1 / 5. It is the model that can't ship (decision 26).
+  - **The untrained VLM barely competes.** At the untrained photo arm's
+    R4, 0.9667, it answers little (store-val 5 right), so the pipeline is
+    right on 18 photos it misses, and it is right on none the pipeline
+    misses.
+
+### Decision
+
+- **R4 for every reader configuration** is as in the table above and in
+  `m3-decisions.json`. R3's reader, `ppocrv6-ft-s0`, gets 0: every read
+  is kept.
+- **With M2's stand-in, R5 and R6 are undecided** (None): no threshold
+  keeps store-val's wrong reads within B's 2.
+- **With M2b's `n1280-ft-s0`, R6 is 0.5 and the strip goes (R5).** S13
+  runs this: M2b's detector at 0.5, no strip, PP-OCRv6 fine-tuned seed 0
+  with every read kept. Seeds 1 and 2, deciding nothing, would give 0.5
+  and 0.1641.
+
+### Not checked
+
+- Thresholds above 0.5, so whether R6 would move.
+- Which low-scoring boxes pull the rules away below 0.5: keyword boxes or
+  date boxes. The records don't split them.
+- The one real-val photo with no expiry that every reader claims a date
+  on.
+- Why the VLM's crop arm took longer with M2b's boxes (10.5 min on
+  real-val against the stand-in's 7.7).
+- The strip on more than one derived expiry.
+- The pipeline against B tag by tag.
+- The jobs' memory: `sacct` couldn't reach its database all day.
+- Store set v2 and ExpDate test (never opened).
+

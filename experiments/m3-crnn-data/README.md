@@ -304,6 +304,11 @@ every share.
 **Decision:** R2 is `all` (the chain's record and this script agree). It
 is the CRNN that R3 weighs against PP-OCRv6 and that S12 runs end to end.
 
-**Not checked here:** the readers at R4's thresholds (S12); the crops'
+**S12 since** ([`m3-pipeline`](../m3-pipeline/README.md#s12-the-pipeline-end-to-end-on-validation)): every CRNN run's R4 and its
+reads end to end. With M2b's detector at R6 (0.5), the nine runs read
+real-val 146 to 151 right with 3 to 7 wrong, and store-val 19 to 24 right
+with 1 to 3 wrong.
+
+**Not checked here:** the crops'
 confidence beyond what `suites.json` keeps; why `exp` trains 8% slower;
 store set v2 (S13, once).

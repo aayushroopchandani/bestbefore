@@ -67,7 +67,7 @@ decisions 15 to 17 and 23 to 26, slices S7, S7b, S9 and S11.
   fine-tuned arms only, as S11 lists: the photo arm on its constrained
   answers (a date claimed where none is in view counts as a wrong read),
   the crop arm on real-val's and store-val's crops. The CTC readers' R4 is
-  S12's.
+  S12's ([`m3-pipeline`](../m3-pipeline/README.md#s12-the-pipeline-end-to-end-on-validation)).
 - **Seconds** on the cluster's CPUs (each run's machine and threads
   named), and a crop read on the laptop (Apple M2: its CPU at 4 threads,
   and Metal) for the cost column. One seed an arm: its spread is unknown.
@@ -475,13 +475,15 @@ costs a little; the reading is the cause.
 **R4 for the crop arm is 0.654**: real-val 167 / 3 / 13, store-val 58 /
 1 / 1. A threshold keeps its wrong reads under the cap only by turning 13
 of real-val's dates into nones, where PP-OCRv6 fine-tuned reads 179 /
-2.3 / 1.7 with none (the CTC readers' R4 is S12's).
+2.3 / 1.7 with none (the CTC readers' R4 is S12's: 0 for each run of
+PP-OCRv6 fine-tuned, [`m3-pipeline`](../m3-pipeline/README.md#s12-the-pipeline-end-to-end-on-validation)).
 
 **Against what we expected.** The photo arm fine-tuned: real-val high
 and store-val high, yes (151 of 158, 27 of 30); sideways up, yes (2 → 5
 of 7); dot-matrix middling, 2 of 3 as before, its none now a wrong
 read; few `other-face` wrong reads, none (all 4 null). Derived expiries aren't split out in the photo arm's records:
-S12 scores them. The crop arm fine-tuned, and the reading guess: store-val
+S12 scored them. Validation holds one, on store-val, and the fine-tuned
+photo arm reads it right; the pipeline doesn't. The crop arm fine-tuned, and the reading guess: store-val
 about PP-OCRv6 fine-tuned, yes (59 against 60); sideways up, yes (13 of
 13 on store-val). Dot-matrix up: on synth-val 54 more exact texts but 89
 more wrong, and on store-val's dot-matrix crops the same 5 / 1 / 0 as
@@ -495,7 +497,9 @@ the laptop's CPU at 4 threads (1.2 s on Metal) against PP-OCRv6's
 20.9 ms, about 95 times; 4.8 s on the cluster at 4 threads a server.
 
 **So:** fine-tuning makes the VLM a good reader of whole photos, and the
-photo arm is the row S12 sets against the pipeline. On crops it is not the
+photo arm is the row S12 sets against the pipeline ([table 2](../m3-pipeline/README.md#s12-the-pipeline-end-to-end-on-validation)).
+At its R4 it reads store-val 26 / 0 / 4, against the pipeline's
+24 / 1 / 5 at R6. On crops it is not the
 upper bound the plan expected: the 21 MB fine-tuned PP-OCRv6 reads print
 better, with fewer wrong dates, at a hundredth of the size. One seed an
 arm, so neither arm's spread is known.

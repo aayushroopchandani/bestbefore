@@ -265,9 +265,13 @@ worked out on the laptop: the cluster never had the laptop's
 milliseconds; a pull replaces that file with the cluster's, without R3,
 and `m3.decisions()` gives it back). It is M3's reader for S12's pipeline
 and the phone (M5). Which of its three seeds ships isn't a rule yet: S12
-scores every run end to end.
+scores every run end to end. **S12 since** ([`m3-pipeline`](../m3-pipeline/README.md#s12-the-pipeline-end-to-end-on-validation)): at
+the owner's word seed 0 sets R5 and R6. Every seed's R4 is 0 (every read
+kept). With M2b's detector at R6 (0.5) the fine-tuned runs read store-val
+24 / 1 / 4 each and real-val 153 / 2 / 2 (seeds 0 and 1) and
+151 / 4 / 2.
 
-**Not checked here:** R4's thresholds (S12); the speed in a phone's
+**Not checked here:** the speed in a phone's
 browser (M5); the readers on the laptop's CPU at other widths than
 real-val's; PP-OCRv6's attention in the multiply-add count; the laptop
 measure on mains power (it ran on battery, low-power mode off).

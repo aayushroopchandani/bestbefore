@@ -311,7 +311,10 @@ this repo.
   and it can overcount too: 27.5 GB for a job limited to 16 GB that wasn't
   killed (M3 S1, job 73950); 19.0 GiB for two llama-servers that
   `crop-speed` measured at 3.5 GiB resident each (M3 S7b, jobs 74539 and
-  74540, 24 GB asked; not looked into). **ONNX Runtime** starts a thread per core of
+  74540, 24 GB asked; not looked into). On 2026-12-14 `sacct` couldn't
+  reach its database all day (`Connection refused`, then `Unable to
+  connect to database`; `mn1` had restarted at about 16:18), so no memory
+  or CPU time is known for M3 S12's jobs. **ONNX Runtime** starts a thread per core of
   the whole node (48) and pins each unless told how many; inside a job's
   cgroup every pin fails (`pthread_setaffinity_np failed`). Set
   `intra_op_num_threads` to the job's CPUs in every session (M3 S1).
@@ -386,6 +389,14 @@ this repo.
   their model). **Thread counts reorder readers** (M3 S10): on 24 threads
   of `cn6` the CRNN read a crop in 2.9 ms and fine-tuned PP-OCRv6 small in
   4.2; on the laptop's 4 threads 28.2 and 20.9 ms, on 1 thread 92 and 60.
+  **M3's pipeline on photos** (S12, job 74901, 16 CPUs of `cn1`): one YOLO
+  pass at 1,280 px and 13 CTC readers on the same boxes took 16 to 17
+  minutes for real-val's 158 photos (about 6.3 s a photo: the detector
+  0.5 to 0.67 s, each reader 0.18 to 0.65 s), 3 to 4 for store-val's 34.
+  The VLM's crop arm in it, 4 llama-servers of 4 threads, took 2.8 to
+  4.0 s a real-val photo and 3.3 to 8.3 s a store-val one, longer with
+  M2b's boxes than the stand-in's (not looked into). Both detectors and
+  every reader, 1 h 29 min.
 - **Storage:** home is on a shared 114 TB parallel filesystem
   (`/fs1/home`). **Quota: 950 GB** (hard limit 1 TB), no limit on the
   number of files; about 65 GB was already used on 2026-10-14. It is
@@ -517,7 +528,11 @@ this repo.
   come); M3 S1 added 28 packages that way and changed none. The whole test
   suite (737 tests) takes 3 to 5 minutes on the login node, niced (955 in
   3 minutes, M3 S4; 1,173 in 6 min 21 s, M3 S6; 1,239 in 9 min 5 s, M3
-  S7; 1,274 in 5 min 37 s, M3 S7b; 1,423 in 7 min 51 s, M3 S9). An `ssh`
+  S7; 1,274 in 5 min 37 s, M3 S7b; 1,423 in 7 min 51 s, M3 S9). On
+  2026-12-14 `mn1` SIGKILLed pytest three times in 3 minutes (exit 137,
+  nothing near a memory limit, cause not found), and a `mktemp` file in
+  `/tmp` vanished mid-run: M3 S12's tests ran as a 4-CPU job instead (191
+  in 2 min 28 s on `cn1`, job 74899). An `ssh`
   link can drop mid-run and take the run with it (`Broken pipe`, M3 S4):
   start anything longer than a minute under `nohup`, its output to an
   owner-only file.

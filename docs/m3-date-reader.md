@@ -61,8 +61,13 @@ less well than both small readers on every public suite, with far more
 wrong reads (synth-val-v2 514 against PP-OCRv6's 184), and ties them on
 the store, R4 0.6537; the table in `m3-vlm`). **R6's reading settled
 2026-12-11** by the owner: the most right reads on store-val alone,
-real-val keeping its cap on wrong reads. Next: S12, end to end on
-validation.
+real-val keeping its cap on wrong reads. **S12 done 2026-12-14** (CPU job
+`74901` at `2cd9a6e`, both detectors at once at the owner's word: R4 for
+all 17 reader configurations from the crop suites; with M2's stand-in no
+threshold keeps store-val's wrong reads within B's 2, so R5 and R6 are
+undecided; with M2b's `n1280-ft-s0` **R6 0.5 and the strip goes**, R3's
+reader reading store-val 24 / 1 / 5 against B's 24 / 2 / 4; the tables in
+`m3-pipeline`). Next: S13, the final test.
 M2b is done
 (2026-11-21): the M2b detector is
 `n1280-ft-s0` at `threshold_store` 0.1641; every slice here that needs
@@ -4012,6 +4017,143 @@ and ExpDate test (never opened).
 
 **Commits:** `feat: m3 operating points`, `docs: m3 plan, S12's validation`
 
+**Done 2026-12-14** (one session; the laptop, the cluster's login node and
+four CPU jobs on `cn1`: tests `74899`, smoke `74900`, the pipeline
+`74901`, understanding `74905`; no GPU job, nothing retrained). The tables
+are in [`experiments/m3-pipeline`](../experiments/m3-pipeline/README.md#s12-the-pipeline-end-to-end-on-validation), rebuilt from the run records
+by its `summarise.py`; the code is `2cd9a6e` (`feat: m3 operating
+points`).
+
+**The state, checked first:**
+
+- The laptop at `13b6163`, equal to `origin/main`, the owner's
+  `docs/m2-synthetic-generator.md` uncommitted and left alone. The
+  cluster's checkout clean at `e3e1e6f` (pulled to `2cd9a6e` with no M3
+  job running); `squeue --me` empty; 288.7 GB of the quota used.
+- R3 PP-OCRv6 fine-tuned and R2 `all` (`m3.decisions()`); R6's reading
+  the owner's of 2026-12-11 (`13b6163`). Every pull this session
+  (`pull_cluster_results.sh`) replaced `m3-decisions.json` with the
+  cluster's, without R3; `summarise.py --decide` gave PP-OCRv6 fine-tuned
+  back each time.
+- M2b done, its detector `n1280-ft-s0` at `threshold_store` 0.1641.
+- `sacct` couldn't reach its database all day (`Connection refused` at
+  16:46, `Unable to connect to database` at 18:38 and 20:09): no job's
+  memory is known.
+
+**Settled with the owner before the job (2026-12-14):**
+
+- **Both detectors in one job.** The plan ran S12 with M2's stand-in and
+  R6 again later with M2b's; M2b was done, so every reader went through
+  the pipeline on both at once (`m3.DETECTORS`). R4 comes from the crop
+  suites and serves both; R5 and R6 are worked out for each detector. The
+  stand-in's go here, M2b's are the ones S13 uses.
+- **R3's seed 0 decides R5 and R6** (`m3.R3_SEED`); seeds 1 and 2 are shown
+  beside it, deciding nothing.
+
+**Choices the plan left open, settled here:**
+
+- **R4 reads the crop suites, not the pipeline** (`m3.r4`): each read's
+  confidence on real-val's and store-val's hand-drawn boxes, as S11 did
+  for the VLM. The rule names those two sets and known text; one threshold
+  a configuration then serves both detectors. Smoke records and any
+  pipeline record at another `min_score` are never read for a decision.
+- **R5 and R6 in one order** (`m3.operating_points`), each needing the
+  other's answer: R6 without the strip gives a base threshold, R5 judges
+  the strip at that base on store-val, and R6 runs again on the version R5
+  keeps.
+- **A photo's outcome for R5 and R6** (`m3.photo_outcomes`): a printed or
+  derived expiry right, wrong or none; on a photo with no expiry in frame
+  (`other-face` among them) a claimed date wrong, else no outcome, still
+  counted among real-val's photos for its cap.
+- **B's store-val count** (`b_store_val.py`): M0's per-photo reads of
+  v1-val (29 photos) and S12's of v3-val (5, run on the laptop in
+  Scanify's venv: `20261214-182449-baseline-b-v3-val`), wrong reads plus
+  claims: **2** (v1-val 20 / 2 / 3 and 0 of 4 claimed; v3-val 4 / 0 / 1).
+  Scanify's checkout was at `3cecc12`, not M0's `9e05c00`: the diff between
+  them adds each OCR line's box to the result, and leaves the lines read
+  and the date parser as they were.
+- **M2b's own threshold (0.1641) is swept with its detector**, beside
+  0.01 to 0.5 (S8 left S12 free to pass others).
+- **The understanding table runs at R6's threshold and R5's strip**, so
+  only with M2b's detector: the stand-in has no R6. It runs on the cluster
+  (it reads the owner-only rows) as a 1-CPU job.
+
+**Findings** (the tables in the README):
+
+- **R4** for all 17 configurations; S11's two VLM thresholds reproduced
+  (crop arm 0.6537, photo arm 0.621). PP-OCRv6 fine-tuned gets 0 on every
+  seed (every read kept); the CRNN runs 0 to 0.7412; PP-OCRv6 off the
+  shelf 0.5114; the untrained crop arm 0.834; the untrained photo arm
+  0.9667 (`score_vlm.py confidences` gave its constrained answers'
+  confidences a record of their own).
+- **With M2's stand-in, R5 and R6 are undecided**: store-val keeps 3 or 4
+  wrong reads at every threshold, over B's 2 (real-val keeps within its
+  cap from 0.02). It misses 9 to 18 of store-val's 29 printed expiries
+  (0.01 to 0.5) and reads at most 18 right.
+- **With M2b's detector, R6 is 0.5 and the strip goes.** Store-val's
+  right reads plateau at 24 from 0.1 to 0.5, wrong 0 or 1 everywhere, and
+  every threshold keeps within both caps; the tie goes to the highest,
+  0.5, which **sits on the sweep's top edge**. R3's reader there:
+  store-val 24 / 1 / 5 (B 24 / 2 / 4 on the same 34 photos), real-val
+  153 / 3 / 2. Seeds 1 and 2 would give 0.5 and 0.1641.
+- **0.4 reads as many right on store-val with fewer wrong reads**: 24 / 0 /
+  6 there and 154 / 2 / 2 on real-val, against 0.5's 24 / 1 / 5 and
+  153 / 3 / 2. The rule as written takes 0.5 (a tie in right reads goes to
+  the higher threshold); its numbers aren't changed.
+- **The threshold trades the detector's losses for the rules'.** With
+  M2b, below 0.5 every printed expiry on store-val is found and some are
+  lost to the roles (9 at 0.01, 4 at 0.1641, 0 at 0.5); at 0.5, 5 aren't
+  found. Low-scoring boxes pull the rules to another date or a veto.
+- **The strip changes no count** with either detector, at any threshold,
+  on either set. Real-val has no derived expiry and store-val one, on
+  which the strip never gets a manufacture date to start from (at 0.5 no
+  read holds a date; at 0.05 the only date has no role and lies before the
+  photo's month, and the two strips read give no expiry). R5's evidence is
+  that one photo; the S8 estimate (7 of 8 derived training phrases) is
+  untested on validation.
+- **Readers at R6**: PP-OCRv6 reads store-val alike, every seed and off
+  the shelf (24 / 1 / 4 printed), the CRNN 19 to 24 right; on real-val
+  PP-OCRv6 fine-tuned 153 / 2 / 2 (seeds 0, 1), the CRNN 146 to 151 right
+  with 3 to 7 wrong. The VLM's crop arm, fine-tuned: real-val 141 / 6 / 10,
+  store-val 24 / 1 / 4, at 7.3 s a store-val photo against PP-OCRv6's
+  0.65 s.
+- **Understanding (table 2), fine-tuned**: store-val printed both 21, only
+  the pipeline 3, only the photo arm 4 (all four missed by the detector
+  at 0.5), neither 1. The photo arm alone at its R4 reads store-val
+  26 / 0 / 4, the derived expiry among them: more than the pipeline, with
+  no wrong read, from the model that can't ship (decision 26).
+- **Every reader and both photo arms claim a date on real-val's one photo
+  with no expiry in frame**; not looked into.
+- **Cost** (job `74901`, 16 CPUs of `cn1`, the VLM as 4 llama-servers of
+  4 threads): 1 h 29 min in all, the stand-in 38 min and M2b 50. A
+  detector pass and the 13 CTC readers took 16 to 17 minutes on real-val's
+  158 photos and 3 to 4 on store-val's 34. Each VLM crop arm took 7.3 to
+  7.7 minutes on real-val with the stand-in and 9.8 to 10.5 with M2b; on
+  store-val, 1.9 to 2.0 and 4.3 to 4.7. The plan's budget said under an hour for one detector; it
+  took 38 and 50 minutes. The smoke (`74900`, 5 photos a set, both
+  detectors, every reader) took 10 minutes and set the job's size. The
+  tests of S12's files: 191 passed, 1 skipped in 2 min 28 s on 4 CPUs
+  (`74899`), run as a job because `mn1` SIGKILLed pytest three times
+  (exit 137, no memory limit near). Every per-photo row stayed owner-only
+  (0 entries open to others).
+
+**Departures, each with its reason:**
+
+- **Both detectors in S12, not M2b's later** (the owner's choice, above).
+- **Two scripts beyond the slice's list**, in `2cd9a6e`: `b_store_val.py`
+  (B's cap from the per-photo rows, on the laptop where they live) and
+  `understanding.py` (cluster-side, it reads owner-only rows).
+- **Table 1's R4 columns** (the reading table, `m3-vlm`'s README) aren't
+  filled: S12's README gives every configuration at R4 on real-val's and
+  store-val's crops, and the full table is S14's report.
+
+**Not checked:** thresholds above 0.5 (R6 sits on the sweep's edge);
+which low-scoring boxes (keyword or date) pull the rules away below 0.5;
+real-val's one photo every reader claims a date on; why the VLM's crop
+arm took longer with M2b's boxes; the strip on more than one derived
+expiry; the pipeline against B tag by tag; the jobs' memory (`sacct`
+down); store set v2 and ExpDate test (never opened).
+
 ### S13. The final test · laptop (v2), CPU job (ExpDate test) · once
 
 As [The final test](#the-final-test). First, on an idle laptop, one
@@ -4082,7 +4224,7 @@ S12's second pass and S13 wait for M2b's detector.
 | S7b the untrained crop arm on S2's crops (about 800 reads) and every suite (about 10,600); the photo arm constrained (199 photos) | sized from its 100-read smoke; hours, split by suite |
 | S11 VLM photos through GGUF, 199 photos, free and constrained | about an hour (S7: 27 minutes a pass) |
 | S11 the fine-tuned crop arm on every suite | as S7b's suites |
-| S12 end to end, 199 photos, every reader | under an hour |
+| S12 end to end, 199 photos, every reader | under an hour (S12: 192 photos, both detectors, 1 h 29 min on 16 CPUs: 38 and 50 minutes a detector) |
 | S13 ExpDate test, 665 photos (pipeline and VLM) | about 2 hours |
 
 **Laptop:** S13's v2 pass, about 15 minutes for the CTC readers; the VLM's
