@@ -2867,6 +2867,18 @@ results/           m2_detector.md   (committed; runs/ is not)
   role and day / month / year, so it can write reader training crops.
 - **A realism check:** a small classifier trained to tell generated date
   crops from real ones; the less it can, the better the generator.
+- **A diffusion realism pass** (owner's idea, 2026-12-09): run generated
+  photos through a diffusion model image to image at low strength (or a
+  CycleGAN-style synthetic-to-real model), so they pick up real texture,
+  light and camera noise while keeping the generator's layout and exact
+  labels. Not a replacement for the generator: diffusion models still
+  draw printed text wrongly, and one changed digit is a wrong label. So
+  keep a photo only if a reader still reads its date as written, and
+  check its box still holds it. Judge it the M2 way: retrain with and
+  without the pass and compare on store photos by tag. A few thousand
+  photos, not millions: GPU time on the cluster is scarce. M4's damage
+  (blur, glare, low light) stays in code, where its amount is exact and
+  cheap at that scale.
 - **More backgrounds** from public pack photos, licences checked.
 - **A mask of the pack, so generated blocks land on it** (from S5's look
   check). The plainest free place is often not the pack: 21 of 72 blocks
